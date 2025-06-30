@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import CesiumViewer from './components/CesiumViewer.vue'
+import CesiumViewer from './components/CesiumViewer.vue';
 </script>
 
 <template>
-  <cesium-viewer></cesium-viewer>
+  <CesiumViewer />
 </template>
 
 <style scoped>

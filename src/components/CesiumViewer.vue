@@ -1,32 +1,50 @@
+<script lang="ts">
+export default { name: "CesiumViewer" }
+</script>
+
 <script setup lang="ts">
 import * as Cesium from 'cesium';
 import { onMounted } from 'vue';
+import WebSocketService from '@/services/Socket';
+
+class Train {
+  name():void{
+    console.log("hhhhhhhhhhhh");
+  }
+};
+
+
+
 
 onMounted(() => {
   const viewer = new Cesium.Viewer('cesiumContainer', {
-      infoBox: false,
-      animation: false,
-      baseLayerPicker: false,
-      geocoder: false,
-      homeButton: false,
-      scene3DOnly: false,
-      sceneModePicker: false,
-      selectionIndicator: false,
-      timeline: false,
-      navigationHelpButton: false,
-      navigationInstructionsInitiallyVisible: false,
-      fullscreenButton: false,
-      
-      useDefaultRenderLoop: false,
-      targetFrameRate: 3,
-      
-    });
+    infoBox: false,
+    animation: false,
+    baseLayerPicker: false,
+    geocoder: false,
+    homeButton: false,
+    scene3DOnly: false,
+    sceneModePicker: false,
+    selectionIndicator: false,
+    timeline: false,
+    navigationHelpButton: false,
+    navigationInstructionsInitiallyVisible: false,
+    fullscreenButton: false,
+    
+    useDefaultRenderLoop: false,
+    targetFrameRate: 3,
+    
+  });
 
-    viewer.scene.debugShowFramesPerSecond = true;
+  var myTrain = new Train();
+  myTrain.name();
 
-    setInterval(() => {
-      viewer.render();
-    }, 333);
+  viewer.scene.debugShowFramesPerSecond = true;
+
+  setInterval(() => {
+    viewer.render();
+  }, 333);
+
 })
 
 </script>
@@ -41,6 +59,7 @@ onMounted(() => {
   height: 100vh;
   overflow: hidden;
 }
+
 :deep(.cesium-viewer-bottom) {
   display: none;
 }
