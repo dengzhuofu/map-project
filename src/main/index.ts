@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, ipcMain, session } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, session, globalShortcut } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
@@ -25,7 +25,9 @@ function createWindow(): void {
     shell.openExternal(details.url)
     return { action: 'deny' }
   })
-
+  mainWindow.webContents.openDevTools({
+    mode: 'bottom'
+  })
   // HMR for renderer base on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -44,7 +46,10 @@ app.whenReady().then(() => {
       responseHeaders: {
         ...details.responseHeaders,
         'Content-Security-Policy': [
-          "script-src 'self' 'unsafe-inline' 'unsafe-eval';" +
+          "script-src 'self' 'unsafe-inline' 'unsafe-eval' http://*.virtualearth.net https://*.virtualearth.net blob:;" +
+            "connect-src 'self' http://*.virtualearth.net https://*.virtualearth.net https://dev.virtualearth.net http://webrd02.is.autonavi.com http://webst02.is.autonavi.com http://wprd01.is.autonavi.com https://api.cesium.com;" +
+            "img-src 'self' data: https: http:;" +
+            "style-src 'self' 'unsafe-inline';" +
             "worker-src 'self' blob:;" + // 允许 worker 来自自身和 Blob URL
             "child-src 'self' blob:;" + // 允许 iframe 和 worker 来自自身和 Blob
             "object-src 'self';"
@@ -71,6 +76,16 @@ app.whenReady().then(() => {
     // On macOS it's common to re-create a window in the app when the
     // dock icon is clicked and there are no other windows open.
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+
+  globalShortcut.register('CommandOrControl+Shift+I', () => {
+    const focusedWindow = BrowserWindow.getFocusedWindow()
+    if (focusedWindow) {
+      focusedWindow.webContents.toggleDevTools()
+    }
+  })
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll()
   })
 })
 

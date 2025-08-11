@@ -1,7 +1,7 @@
 import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
-import cesium from 'vite-plugin-cesium'
+import cesium from 'vite-plugin-cesium-next'
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()]
