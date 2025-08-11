@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="UTF-8" />
+    <title>Electron</title>
+    <!-- https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="script-src 'self' 'unsafe-eval' https://dev.virtualearth.net; connect-src 'self' https://dev.virtualearth.net https://*.virtualearth.net http://webrd02.is.autonavi.com http://webst02.is.autonavi.com http://wprd01.is.autonavi.com https://api.cesium.com; img-src 'self' data: https: http:; style-src 'self' 'unsafe-inline'"
+    />
+  </head>
+
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
