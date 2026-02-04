@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import Versions from './components/Versions.vue'
+import GisWorkbench from './components/GisWorkbench.vue'
 </script>
 
 <template>
-  <Versions />
+  <GisWorkbench />
 </template>

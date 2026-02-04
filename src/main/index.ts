@@ -1,11 +1,14 @@
-import { app, shell, BrowserWindow, ipcMain, session, globalShortcut } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, session, globalShortcut, dialog } from 'electron'
 import { join } from 'path'
+import { writeFile } from 'fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 
+let mainWindow: BrowserWindow | null = null
+
 function createWindow(): void {
   // Create the browser window.
-  const mainWindow = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     width: 900,
     height: 670,
     show: false,
@@ -18,7 +21,7 @@ function createWindow(): void {
   })
 
   mainWindow.on('ready-to-show', () => {
-    mainWindow.show()
+    mainWindow?.show()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
@@ -69,6 +72,28 @@ app.whenReady().then(() => {
 
   // IPC test
   ipcMain.on('ping', () => console.log('pong'))
+
+  ipcMain.handle('export:captureAndSave', async (_, { x, y, width, height } = {}) => {
+    const win = BrowserWindow.getFocusedWindow() ?? mainWindow
+    if (!win) return { canceled: true }
+
+    const defaultPath = join(app.getPath('pictures'), `gis-export-${Date.now()}.png`)
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: '导出 PNG',
+      defaultPath,
+      filters: [{ name: 'PNG', extensions: ['png'] }]
+    })
+    if (canceled || !filePath) return { canceled: true }
+
+    // Use rect if provided, otherwise capture full page
+    const rect = (x !== undefined && y !== undefined && width && height) 
+      ? { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
+      : undefined
+      
+    const image = await win.webContents.capturePage(rect)
+    await writeFile(filePath, image.toPNG())
+    return { canceled: false, filePath }
+  })
 
   createWindow()
 

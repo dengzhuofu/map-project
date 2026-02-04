@@ -24,7 +24,10 @@
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
     "cesium": "^1.132.0",
-    "electron-updater": "^6.3.9"
+    "electron-updater": "^6.3.9",
+    "katex": "^0.16.28",
+    "mathjs": "^15.1.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "3.0.0",
@@ -38,9 +41,9 @@
     "eslint": "^9.31.0",
     "eslint-plugin-vue": "^10.3.0",
     "prettier": "^3.6.2",
+    "sass": "^1.77.8",
     "typescript": "^5.8.3",
     "vite": "^7.0.5",
-    "vite-plugin-cesium": "^1.2.23",
     "vite-plugin-cesium-next": "^2.0.4",
     "vue": "^3.5.17",
     "vue-eslint-parser": "^10.2.0",
