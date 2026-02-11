@@ -3,6 +3,9 @@ import { join } from 'path'
 import { writeFile } from 'fs/promises'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
+import { McpService } from './mcp'
+
+const mcpService = new McpService()
 
 let mainWindow: BrowserWindow | null = null
 
@@ -93,6 +96,26 @@ app.whenReady().then(() => {
     const image = await win.webContents.capturePage(rect)
     await writeFile(filePath, image.toPNG())
     return { canceled: false, filePath }
+  })
+
+  ipcMain.handle('mcp:createMap', async (_, params) => {
+    try {
+      const result = await mcpService.createMap(params)
+      return { success: true, result }
+    } catch (error: any) {
+      console.error('MCP CreateMap Error:', error)
+      return { success: false, error: error.message || String(error) }
+    }
+  })
+
+  ipcMain.handle('mcp:callTool', async (_, { name, args }) => {
+    try {
+      const result = await mcpService.callTool(name, args)
+      return { success: true, result }
+    } catch (error: any) {
+      console.error(`MCP CallTool ${name} Error:`, error)
+      return { success: false, error: error.message || String(error) }
+    }
   })
 
   createWindow()

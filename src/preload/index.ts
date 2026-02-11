@@ -3,7 +3,9 @@ import { electronAPI } from '@electron-toolkit/preload'
 
 // Custom APIs for renderer
 const api = {
-  exportPng: (rect) => ipcRenderer.invoke('export:captureAndSave', rect)
+  exportPng: (rect) => ipcRenderer.invoke('export:captureAndSave', rect),
+  createMap: (params) => ipcRenderer.invoke('mcp:createMap', params),
+  callTool: (name, args) => ipcRenderer.invoke('mcp:callTool', { name, args })
 }
 
 // Use `contextBridge` APIs to expose Electron APIs to

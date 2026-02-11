@@ -3,6 +3,24 @@
     <!-- 地图背景层 -->
     <main class="map-view">
       <div class="map-view__canvas" ref="viewerContainer"></div>
+      <div class="map-view__overlay">
+        <div class="export-north-arrow" :style="{ transform: `rotate(${northArrowDeg}deg)` }">
+          <div class="export-north-arrow__n">N</div>
+          <div class="export-north-arrow__arrow"></div>
+        </div>
+
+        <div v-if="scaleBar.visible" class="export-scale-bar">
+          <div class="export-scale-bar__ticks" :style="{ width: scaleBar.px + 'px' }">
+            <span class="tick-label">0</span>
+            <span class="tick-label">{{ scaleBar.midLabel }}</span>
+            <span class="tick-label">{{ scaleBar.endLabel }}</span>
+          </div>
+          <div class="export-scale-bar__bar" :style="{ width: scaleBar.px + 'px' }">
+            <div class="bar-seg bar-seg--left" :style="{ width: scaleBar.px / 2 + 'px' }"></div>
+            <div class="bar-seg bar-seg--right" :style="{ width: scaleBar.px / 2 + 'px' }"></div>
+          </div>
+        </div>
+      </div>
     </main>
 
     <!-- 顶部导航栏 -->
@@ -23,6 +41,10 @@
         <button class="ui-btn ui-btn--primary" @click="recalculateAndRender">
           <span class="icon">▶</span>
           <span>计算并更新</span>
+        </button>
+        <button class="ui-btn ui-btn--glass" :disabled="exporting" @click="exportAtlasMap">
+          <span class="icon">🌏</span>
+          <span>专业出图</span>
         </button>
         <button class="ui-btn ui-btn--glass" :disabled="exporting" @click="exportPng">
           <span class="icon">↓</span>
@@ -100,6 +122,32 @@
           </section>
 
           <!-- 全局常量 -->
+          <section class="ui-card">
+            <div class="ui-card__header">
+              <div class="ui-card__title">
+                <span class="status-dot status-dot--purple"></span>
+                行政区划 (Atlas)
+              </div>
+            </div>
+            <div class="ui-card__content">
+              <div class="form-row">
+                 <input type="text" v-model="adminRegionQuery" class="ui-input" placeholder="输入省/市/区县名称..." @keyup.enter="fetchAdminBoundary">
+                 <button class="ui-btn ui-btn--sm ui-btn--primary" :disabled="fetchingBoundary" @click="fetchAdminBoundary">
+                   {{ fetchingBoundary ? '查询中...' : '获取边界' }}
+                 </button>
+                 <button class="ui-btn ui-btn--sm ui-btn--glass" :disabled="fetchingBoundary || inferringBoundary || !computedPoints.length" @click="inferAdminBoundaryFromPoints">
+                   {{ inferringBoundary ? '推断中...' : '自动推断' }}
+                 </button>
+              </div>
+              <div v-if="adminBoundaryError" class="ui-alert ui-alert--error mt-2">{{ adminBoundaryError }}</div>
+              <div v-if="adminBoundaryName" class="ui-alert ui-alert--success mt-2">
+                 已加载: {{ adminBoundaryName }}
+                 <button class="link-btn link-btn--xs" @click="clearAdminBoundary">清除</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 全局常量 (背景值) -->
           <section class="ui-card">
             <div class="ui-card__header">
               <div class="ui-card__title">
@@ -409,7 +457,7 @@
 
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Cartesian3, Color, Rectangle, UrlTemplateImageryProvider, Viewer, PolygonHierarchy, ImageMaterialProperty, SceneTransforms } from 'cesium'
+import { Cartesian2, Cartesian3, Color, EllipsoidGeodesic, Math as CesiumMath, Rectangle, SceneTransforms, SingleTileImageryProvider, UrlTemplateImageryProvider, Viewer, ImageMaterialProperty, PolygonHierarchy } from 'cesium'
 import * as XLSX from 'xlsx'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
@@ -456,6 +504,18 @@ const resizeHandle = ref('')
 const startPos = ref({ x: 0, y: 0 })
 const startRect = ref({ x: 0, y: 0, width: 0, height: 0 })
 
+// Admin Boundary State
+const adminRegionQuery = ref('')
+const fetchingBoundary = ref(false)
+const inferringBoundary = ref(false)
+const adminBoundaryError = ref('')
+const adminBoundaryName = ref('')
+const adminBoundaryGeoJSON = ref(null)
+const adminBoundaryEntityIds = ref([])
+
+const northArrowDeg = ref(0)
+const scaleBar = ref({ visible: false, px: 120, midLabel: '', endLabel: '' })
+
 // Formula Builder State
 const showFormulaBuilder = ref(false)
 const fbTarget = ref('')
@@ -466,6 +526,437 @@ const formulaMode = ref('EF') // 'EF' | 'RI'
 const riSelectedElements = ref([])
 const history = ref([])
 const exportLegendStyle = ref({})
+
+const niceScaleLengthMeters = (meters) => {
+  if (!Number.isFinite(meters) || meters <= 0) return 0
+  const pow = Math.pow(10, Math.floor(Math.log10(meters)))
+  const n = meters / pow
+  const step = n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10
+  return step * pow
+}
+
+const updateNorthAndScale = () => {
+  if (!viewer) return
+  northArrowDeg.value = -CesiumMath.toDegrees(viewer.camera.heading)
+
+  const canvas = viewer.scene.canvas
+  const w = canvas.clientWidth
+  const h = canvas.clientHeight
+  if (!w || !h) return
+
+  const barBasePx = 160
+  const y = h - 40
+  const x1 = w / 2 - barBasePx / 2
+  const x2 = w / 2 + barBasePx / 2
+
+  const p1 = viewer.camera.pickEllipsoid(new Cartesian2(x1, y), viewer.scene.globe.ellipsoid)
+  const p2 = viewer.camera.pickEllipsoid(new Cartesian2(x2, y), viewer.scene.globe.ellipsoid)
+  if (!p1 || !p2) {
+    scaleBar.value = { visible: false, px: barBasePx, midLabel: '', endLabel: '' }
+    return
+  }
+
+  const c1 = viewer.scene.globe.ellipsoid.cartesianToCartographic(p1)
+  const c2 = viewer.scene.globe.ellipsoid.cartesianToCartographic(p2)
+  const geodesic = new EllipsoidGeodesic(c1, c2)
+  const meters = geodesic.surfaceDistance
+  const niceMeters = niceScaleLengthMeters(meters)
+  if (!niceMeters) {
+    scaleBar.value = { visible: false, px: barBasePx, midLabel: '', endLabel: '' }
+    return
+  }
+
+  const px = Math.max(80, Math.min(220, Math.round((barBasePx * niceMeters) / meters)))
+  const mid = niceMeters / 2
+  const formatDist = (m) => {
+    if (m >= 1000) return `${Math.round(m / 1000)}km`
+    return `${Math.round(m)}m`
+  }
+
+  scaleBar.value = {
+    visible: true,
+    px,
+    midLabel: formatDist(mid),
+    endLabel: formatDist(niceMeters)
+  }
+}
+
+const adminGeoCache = new Map()
+
+const sanitizeFileUrl = (url) => {
+  if (!url) return ''
+  return String(url).trim().replace(/[.\u3002]+$/, '')
+}
+
+const readGeoJsonFromFileUrl = async (fileUrl) => {
+  const cleanUrl = sanitizeFileUrl(fileUrl)
+  if (!cleanUrl) throw new Error('fileUrl 为空')
+  // @ts-ignore
+  const readRes = await window.api.callTool('FileUrlContentReader', { fileUrl: cleanUrl })
+  if (!readRes?.success) throw new Error(readRes?.error || '读取边界文件失败')
+
+  const readText = readRes?.result?.content?.find((c) => c.type === 'text')?.text
+  if (!readText) throw new Error('读取边界文件返回为空')
+
+  const readObj = JSON.parse(readText)
+  const content = readObj?.content
+  if (!content) throw new Error('边界文件内容为空')
+  return JSON.parse(content)
+}
+
+const pointInRing = (lng, lat, ring) => {
+  if (!Array.isArray(ring) || ring.length < 3) return false
+  let inside = false
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0]
+    const yi = ring[i][1]
+    const xj = ring[j][0]
+    const yj = ring[j][1]
+    const intersect = yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi + 0.0) + xi
+    if (intersect) inside = !inside
+  }
+  return inside
+}
+
+const pointInPolygonCoords = (lng, lat, polygonCoords) => {
+  if (!Array.isArray(polygonCoords) || polygonCoords.length === 0) return false
+  const outer = polygonCoords[0]
+  if (!pointInRing(lng, lat, outer)) return false
+  for (let i = 1; i < polygonCoords.length; i++) {
+    if (pointInRing(lng, lat, polygonCoords[i])) return false
+  }
+  return true
+}
+
+const pointInGeometry = (lng, lat, geom) => {
+  if (!geom) return false
+  if (geom.type === 'Polygon') return pointInPolygonCoords(lng, lat, geom.coordinates)
+  if (geom.type === 'MultiPolygon') {
+    for (const poly of geom.coordinates || []) {
+      if (pointInPolygonCoords(lng, lat, poly)) return true
+    }
+    return false
+  }
+  return false
+}
+
+const geometryBounds = (geom) => {
+  let minLng = Infinity
+  let minLat = Infinity
+  let maxLng = -Infinity
+  let maxLat = -Infinity
+
+  const walk = (coords) => {
+    if (!coords) return
+    if (typeof coords[0] === 'number') {
+      const lng = coords[0]
+      const lat = coords[1]
+      if (Number.isFinite(lng) && Number.isFinite(lat)) {
+        minLng = Math.min(minLng, lng)
+        minLat = Math.min(minLat, lat)
+        maxLng = Math.max(maxLng, lng)
+        maxLat = Math.max(maxLat, lat)
+      }
+      return
+    }
+    if (Array.isArray(coords)) coords.forEach(walk)
+  }
+
+  walk(geom.coordinates)
+  if (minLng === Infinity) return null
+  return { minLng, minLat, maxLng, maxLat }
+}
+
+const fetchGeoJsonByAdcodes = async (adcodes) => {
+  if (adminGeoCache.has(adcodes)) return adminGeoCache.get(adcodes)
+  // @ts-ignore
+  const geoRes = await window.api.callTool('AdcodeToGeojson', { adcodes })
+  if (!geoRes?.success) throw new Error(geoRes?.error || '获取边界失败')
+  const geoText = geoRes?.result?.content?.find((c) => c.type === 'text')?.text
+  if (!geoText) throw new Error('边界数据返回为空')
+  const geoObj = JSON.parse(geoText)
+  if (geoObj?.isError) throw new Error(geoObj?.message || '获取边界失败')
+
+  let geojson = null
+  const fileUrl = geoObj?.data?.fileUrl
+
+  if (fileUrl) {
+    geojson = await readGeoJsonFromFileUrl(fileUrl)
+  } else if (geoObj?.type) {
+    geojson = geoObj
+  } else if (geoObj?.data?.type) {
+    geojson = geoObj.data
+  }
+
+  if (!geojson) throw new Error('边界数据格式不支持')
+  adminGeoCache.set(adcodes, geojson)
+  return geojson
+}
+
+const findContainingFeature = (lng, lat, fc, precomputed) => {
+  const list = precomputed || (fc?.features || []).map((f) => ({
+    feature: f,
+    bbox: geometryBounds(f.geometry),
+    adcode: f?.properties?.adcode,
+    name: f?.properties?.name
+  }))
+
+  for (const item of list) {
+    const b = item.bbox
+    if (!b) continue
+    if (lng < b.minLng || lng > b.maxLng || lat < b.minLat || lat > b.maxLat) continue
+    if (pointInGeometry(lng, lat, item.feature.geometry)) return item
+  }
+  return null
+}
+
+const allSame = (arr) => {
+  if (!arr.length) return false
+  const first = arr[0]
+  if (first == null) return false
+  return arr.every((x) => x === first)
+}
+
+const inferAdminBoundaryFromPoints = async () => {
+  if (!computedPoints.value.length) return
+  inferringBoundary.value = true
+  adminBoundaryError.value = ''
+
+  try {
+    const points = computedPoints.value.slice(0, 80)
+    const provinces = await fetchGeoJsonByAdcodes('100000_full')
+    const provinceIndex = (provinces.features || []).map((f) => ({
+      feature: f,
+      bbox: geometryBounds(f.geometry),
+      adcode: f?.properties?.adcode,
+      name: f?.properties?.name
+    }))
+
+    const provinceHits = points.map((p) => findContainingFeature(p.lng, p.lat, provinces, provinceIndex))
+    if (provinceHits.some((x) => !x?.adcode)) throw new Error('无法推断省级行政区（点位可能不在中国范围或坐标异常）')
+    const provinceAdcodes = provinceHits.map((x) => x.adcode)
+    if (!allSame(provinceAdcodes)) throw new Error('点位跨省，无法用单一省/市/县边界包含全部点位')
+    const provinceAdcode = String(provinceAdcodes[0])
+    const provinceName = provinceHits[0].name
+
+    const cities = await fetchGeoJsonByAdcodes(`${provinceAdcode}_full`)
+    const cityIndex = (cities.features || []).map((f) => ({
+      feature: f,
+      bbox: geometryBounds(f.geometry),
+      adcode: f?.properties?.adcode,
+      name: f?.properties?.name
+    }))
+    const cityHits = points.map((p) => findContainingFeature(p.lng, p.lat, cities, cityIndex))
+    const cityAdcodes = cityHits.map((x) => x?.adcode).filter((x) => x != null)
+    if (!cityAdcodes.length) {
+      const finalGeo = await fetchGeoJsonByAdcodes(provinceAdcode)
+      adminBoundaryName.value = provinceName
+      adminBoundaryGeoJSON.value = finalGeo
+      renderAdminBoundaryOnMap(finalGeo)
+      return
+    }
+    if (!allSame(cityAdcodes)) {
+      const finalGeo = await fetchGeoJsonByAdcodes(provinceAdcode)
+      adminBoundaryName.value = provinceName
+      adminBoundaryGeoJSON.value = finalGeo
+      renderAdminBoundaryOnMap(finalGeo)
+      return
+    }
+
+    const cityAdcode = String(cityAdcodes[0])
+    const anyCityHit = cityHits.find((x) => x?.adcode === cityAdcodes[0])
+    const cityName = anyCityHit?.name || provinceName
+
+    const districts = await fetchGeoJsonByAdcodes(`${cityAdcode}_full`)
+    const districtIndex = (districts.features || []).map((f) => ({
+      feature: f,
+      bbox: geometryBounds(f.geometry),
+      adcode: f?.properties?.adcode,
+      name: f?.properties?.name
+    }))
+    const districtHits = points.map((p) => findContainingFeature(p.lng, p.lat, districts, districtIndex))
+    const districtAdcodes = districtHits.map((x) => x?.adcode).filter((x) => x != null)
+
+    let finalAdcode = cityAdcode
+    let finalName = cityName
+
+    if (districtAdcodes.length && allSame(districtAdcodes)) {
+      finalAdcode = String(districtAdcodes[0])
+      const anyDistrictHit = districtHits.find((x) => x?.adcode === districtAdcodes[0])
+      finalName = anyDistrictHit?.name || cityName
+    }
+
+    const finalGeo = await fetchGeoJsonByAdcodes(finalAdcode)
+    adminBoundaryName.value = finalName
+    adminBoundaryGeoJSON.value = finalGeo
+    renderAdminBoundaryOnMap(finalGeo)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    adminBoundaryError.value = msg
+  } finally {
+    inferringBoundary.value = false
+  }
+}
+
+const clearAdminBoundaryEntities = () => {
+  if (!viewer) return
+  for (const id of adminBoundaryEntityIds.value) {
+    try {
+      viewer.entities.removeById(id)
+    } catch (e) {}
+  }
+  adminBoundaryEntityIds.value = []
+}
+
+const getGeoJsonBounds = (geojson) => {
+  let minLng = Infinity
+  let minLat = Infinity
+  let maxLng = -Infinity
+  let maxLat = -Infinity
+
+  const walk = (coords) => {
+    if (!coords) return
+    if (typeof coords[0] === 'number') {
+      const lng = coords[0]
+      const lat = coords[1]
+      if (Number.isFinite(lng) && Number.isFinite(lat)) {
+        minLng = Math.min(minLng, lng)
+        minLat = Math.min(minLat, lat)
+        maxLng = Math.max(maxLng, lng)
+        maxLat = Math.max(maxLat, lat)
+      }
+      return
+    }
+    if (Array.isArray(coords)) coords.forEach(walk)
+  }
+
+  if (geojson?.type === 'FeatureCollection' && Array.isArray(geojson.features)) {
+    geojson.features.forEach((f) => walk(f?.geometry?.coordinates))
+  } else if (geojson?.type === 'Feature') {
+    walk(geojson?.geometry?.coordinates)
+  } else {
+    walk(geojson?.coordinates)
+  }
+
+  if (minLng === Infinity) return null
+  return { minLng, minLat, maxLng, maxLat }
+}
+
+const renderAdminBoundaryOnMap = (geojson) => {
+  if (!viewer || !geojson) return
+  clearAdminBoundaryEntities()
+
+  const addRing = (ring, colorCss) => {
+    if (!Array.isArray(ring) || ring.length < 3) return
+    const flat = []
+    for (const p of ring) {
+      if (!p || p.length < 2) continue
+      flat.push(p[0], p[1])
+    }
+    if (flat.length < 6) return
+    const id = `admin_boundary_${Date.now()}_${Math.random().toString(16).slice(2)}`
+    viewer.entities.add({
+      id,
+      polyline: {
+        positions: Cartesian3.fromDegreesArray(flat),
+        width: 2,
+        material: Color.fromCssColorString(colorCss).withAlpha(0.9)
+      }
+    })
+    adminBoundaryEntityIds.value.push(id)
+  }
+
+  const handleGeom = (geom) => {
+    if (!geom) return
+    if (geom.type === 'Polygon') {
+      const outer = geom.coordinates?.[0]
+      addRing(outer, '#ff003c')
+    } else if (geom.type === 'MultiPolygon') {
+      for (const poly of geom.coordinates || []) {
+        const outer = poly?.[0]
+        addRing(outer, '#ff003c')
+      }
+    }
+  }
+
+  if (geojson.type === 'FeatureCollection') {
+    for (const f of geojson.features || []) handleGeom(f?.geometry)
+  } else if (geojson.type === 'Feature') {
+    handleGeom(geojson.geometry)
+  } else {
+    handleGeom(geojson)
+  }
+
+  const b = getGeoJsonBounds(geojson)
+  if (b) {
+    const padLng = Math.max(0.01, (b.maxLng - b.minLng) * 0.15)
+    const padLat = Math.max(0.01, (b.maxLat - b.minLat) * 0.15)
+    const rect = Rectangle.fromDegrees(b.minLng - padLng, b.minLat - padLat, b.maxLng + padLng, b.maxLat + padLat)
+    viewer.camera.flyTo({ destination: rect, duration: 0.9 })
+  }
+}
+
+const fetchAdminBoundary = async () => {
+  if (!adminRegionQuery.value.trim()) return
+  adminBoundaryError.value = ''
+  fetchingBoundary.value = true
+
+  try {
+    // @ts-ignore
+    const lookupRes = await window.api.callTool('LexicalAdminLookup', { query: adminRegionQuery.value })
+    if (!lookupRes?.success) throw new Error(lookupRes?.error || '查询行政区划失败')
+
+    const lookupText = lookupRes?.result?.content?.find((c) => c.type === 'text')?.text
+    if (!lookupText) throw new Error('行政区划查询返回为空')
+    const lookupObj = JSON.parse(lookupText)
+    const info = Array.isArray(lookupObj) ? lookupObj[0] : lookupObj
+    if (!info?.adcode) throw new Error('未获取到 adcode')
+    const resolvedName = info?.name || adminRegionQuery.value
+
+    // @ts-ignore
+    const geoRes = await window.api.callTool('AdcodeToGeojson', { adcodes: String(info.adcode) })
+    if (!geoRes?.success) throw new Error(geoRes?.error || '获取边界失败')
+
+    const geoText = geoRes?.result?.content?.find((c) => c.type === 'text')?.text
+    if (!geoText) throw new Error('边界数据返回为空')
+    const geoObj = JSON.parse(geoText)
+    if (geoObj?.isError) throw new Error(geoObj?.message || '获取边界失败')
+
+    let geojson = null
+    const fileUrl = geoObj?.data?.fileUrl
+
+    if (fileUrl) {
+      geojson = await readGeoJsonFromFileUrl(fileUrl)
+    } else if (geoObj?.type) {
+      geojson = geoObj
+    } else if (geoObj?.data?.type) {
+      geojson = geoObj.data
+    }
+
+    if (!geojson) throw new Error('边界数据格式不支持')
+
+    adminBoundaryName.value = resolvedName
+    adminBoundaryGeoJSON.value = geojson
+    renderAdminBoundaryOnMap(geojson)
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    adminBoundaryError.value = msg
+  } finally {
+    fetchingBoundary.value = false
+  }
+}
+
+const clearAdminBoundary = () => {
+  adminBoundaryName.value = ''
+  adminBoundaryGeoJSON.value = null
+  adminBoundaryError.value = ''
+  adminRegionQuery.value = ''
+  clearAdminBoundaryEntities()
+}
+
+const exportAtlasMap = async () => {
+  await exportPng()
+}
 
 const TOXICITY_FACTORS = {
   Pb: 5, Cd: 30, Cr: 2, As: 10, Hg: 40, Ni: 5, Mn: 1, Cu: 5, Zn: 1
@@ -671,14 +1162,6 @@ async function handleBackgroundUpload(event) {
   if (!file) return
 
   try {
-    const isNumber = (v) => {
-      if (typeof v === 'number') return true
-      if (typeof v === 'string' && v.trim() !== '') {
-         return !isNaN(parseFloat(v))
-      }
-      return false
-    }
-
     const arrayBuffer = await file.arrayBuffer()
     const workbook = XLSX.read(arrayBuffer)
     const firstSheetName = workbook.SheetNames[0]
@@ -1026,14 +1509,11 @@ function ensureViewer() {
   if (viewer) return viewer
   if (!viewerContainer.value) return null
 
-  const gaodeSatelliteProvider = new UrlTemplateImageryProvider({
-    url: 'http://webst02.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}',
-    credit: '© 高德地图',
-    maximumLevel: 18
-  })
-
-  const amapRoadProvider = new UrlTemplateImageryProvider({
-    url: 'http://wprd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
+  const whiteTileUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+8YuoAAAAASUVORK5CYII='
+  const whiteProvider = new SingleTileImageryProvider({ url: whiteTileUrl, tileWidth: 256, tileHeight: 256 })
+  const amapLightProvider = new UrlTemplateImageryProvider({
+    url: 'https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
     credit: '© 高德地图',
     maximumLevel: 18
   })
@@ -1052,8 +1532,14 @@ function ensureViewer() {
   })
 
   viewer.imageryLayers.removeAll()
-  viewer.imageryLayers.addImageryProvider(gaodeSatelliteProvider)
-  viewer.imageryLayers.addImageryProvider(amapRoadProvider)
+  viewer.imageryLayers.addImageryProvider(whiteProvider)
+  const baseLayer = viewer.imageryLayers.addImageryProvider(amapLightProvider)
+  baseLayer.brightness = 1.25
+  baseLayer.contrast = 1.08
+  baseLayer.saturation = 0.75
+  baseLayer.gamma = 1.0
+  viewer.scene.backgroundColor = Color.WHITE
+  viewer.scene.globe.baseColor = Color.WHITE
   viewer.scene.globe.depthTestAgainstTerrain = false
 
   return viewer
@@ -1240,7 +1726,7 @@ function recalculateAndRender(shouldSave = true) {
   try {
     points = parsePointsFromJson(jsonText.value)
   } catch (e) {
-    formulaError.value = e?.message || 'JSON 解析失败'
+    formulaError.value = (e instanceof Error ? e.message : String(e)) || 'JSON 解析失败'
     computedPoints.value = []
     if (viewer) viewer.entities.removeAll()
     return
@@ -1261,7 +1747,7 @@ function recalculateAndRender(shouldSave = true) {
   try {
     evaluator = buildFormulaEvaluator(formula.value)
   } catch (e) {
-    formulaError.value = e?.message || '公式解析失败'
+    formulaError.value = (e instanceof Error ? e.message : String(e)) || '公式解析失败'
     computedPoints.value = points.map((p) => ({ ...p, value: null }))
     return
   }
@@ -1282,7 +1768,7 @@ function recalculateAndRender(shouldSave = true) {
         v = evaluator(scope)
         value = Number.isFinite(v) ? v : null
       } catch (e) {
-        let msg = e.message || '计算错误'
+        let msg = (e instanceof Error ? e.message : String(e)) || '计算错误'
         // Improve error message for undefined symbols
         if (msg.includes('Undefined symbol')) {
            const symbol = msg.split('Undefined symbol')[1].trim()
@@ -1441,6 +1927,7 @@ function applyRiFormula() {
 }
 
 async function exportPng() {
+  // @ts-ignore
   if (!window?.api?.exportPng) return
   if (!viewerContainer.value || !viewer) return
 
@@ -1531,13 +2018,17 @@ async function exportPng() {
       // Get actual rendered legend bounds
       const legendEl = document.querySelector('.export-legend-print')
       const legendRect = legendEl ? legendEl.getBoundingClientRect() : null
+      const northEl = document.querySelector('.export-north-arrow')
+      const northRect = northEl ? northEl.getBoundingClientRect() : null
+      const scaleEl = document.querySelector('.export-scale-bar')
+      const scaleRect = scaleEl ? scaleEl.getBoundingClientRect() : null
       
       let finalX = containerRect.x
       let finalY = containerRect.y
       let finalW = containerRect.width
       let finalH = containerRect.height
       
-      if (contentBounds && legendRect) {
+      if (contentBounds && (legendRect || northRect || scaleRect)) {
           // contentBounds is relative to Canvas (which we assume is at containerRect.x/y)
           // Let's use containerRect to be safe.
           const cX = containerRect.x
@@ -1549,17 +2040,16 @@ async function exportPng() {
           const hW = contentBounds.width
           const hH = contentBounds.height
           
-          // Legend Rect (Global Screen Coords)
-          const lX = legendRect.x
-          const lY = legendRect.y
-          const lW = legendRect.width
-          const lH = legendRect.height
-          
           // Union Rect
-          const minX = Math.min(hX, lX)
-          const minY = Math.min(hY, lY)
-          const maxRight = Math.max(hX + hW, lX + lW)
-          const maxBottom = Math.max(hY + hH, lY + lH)
+          const rects = [{ x: hX, y: hY, w: hW, h: hH }]
+          if (legendRect) rects.push({ x: legendRect.x, y: legendRect.y, w: legendRect.width, h: legendRect.height })
+          if (northRect) rects.push({ x: northRect.x, y: northRect.y, w: northRect.width, h: northRect.height })
+          if (scaleRect) rects.push({ x: scaleRect.x, y: scaleRect.y, w: scaleRect.width, h: scaleRect.height })
+
+          const minX = Math.min(...rects.map(r => r.x))
+          const minY = Math.min(...rects.map(r => r.y))
+          const maxRight = Math.max(...rects.map(r => r.x + r.w))
+          const maxBottom = Math.max(...rects.map(r => r.y + r.h))
           
           // Padding
           const padding = 30
@@ -1624,6 +2114,7 @@ async function confirmExport() {
     }
     console.log('Exporting with rect:', rect)
     
+    // @ts-ignore
     await window.api.exportPng(rect)
   } finally {
     exporting.value = false
@@ -1706,6 +2197,10 @@ function getExportTitle() {
 
 onMounted(() => {
   ensureViewer()
+  if (viewer) {
+    viewer.camera.changed.addEventListener(updateNorthAndScale)
+    updateNorthAndScale()
+  }
   // Load History
   try {
     const raw = localStorage.getItem('gis_workbench_history')
@@ -1717,6 +2212,9 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (viewer) {
+    try {
+      viewer.camera.changed.removeEventListener(updateNorthAndScale)
+    } catch (e) {}
     viewer.destroy()
     viewer = null
   }
@@ -1816,8 +2314,89 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   &__canvas {
     width: 100%;
     height: 100%;
-    // 强对比度滤镜
-    filter: brightness(0.8) contrast(1.2) saturate(0.8); 
+    filter: none;
+  }
+
+  &__overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 5;
+  }
+}
+
+.export-north-arrow {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 56px;
+  height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  transform-origin: 50% 50%;
+
+  &__n {
+    font-size: 14px;
+    line-height: 14px;
+    font-weight: 700;
+    margin-bottom: 6px;
+  }
+
+  &__arrow {
+    width: 0;
+    height: 0;
+    border-left: 10px solid transparent;
+    border-right: 10px solid transparent;
+    border-bottom: 18px solid rgba(255, 255, 255, 0.92);
+    filter: drop-shadow(0 2px 4px rgba(0,0,0,0.7));
+  }
+}
+
+.export-scale-bar {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  backdrop-filter: blur(2px);
+  color: rgba(255,255,255,0.95);
+  font-family: $f-mono;
+
+  &__ticks {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    margin-bottom: 6px;
+  }
+
+  &__bar {
+    display: flex;
+    height: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.7);
+  }
+
+  .bar-seg {
+    height: 100%;
+
+    &--left {
+      background: rgba(255, 255, 255, 0.9);
+    }
+
+    &--right {
+      background: rgba(0, 0, 0, 0.9);
+    }
+  }
+
+  .tick-label {
+    display: inline-block;
+    min-width: 40px;
+    text-align: center;
   }
 }
 
