@@ -23,11 +23,7 @@
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",
     "@electron-toolkit/utils": "^4.0.0",
-    "cesium": "^1.132.0",
-    "electron-updater": "^6.3.9",
-    "katex": "^0.16.28",
-    "mathjs": "^15.1.0",
-    "xlsx": "^0.18.5"
+    "electron-updater": "^6.3.9"
   },
   "devDependencies": {
     "@electron-toolkit/eslint-config-prettier": "3.0.0",
@@ -35,6 +31,10 @@
     "@electron-toolkit/tsconfig": "^1.0.1",
     "@types/node": "^22.16.5",
     "@vitejs/plugin-vue": "^6.0.0",
+    "cesium": "^1.132.0",
+    "katex": "^0.16.28",
+    "mathjs": "^15.1.0",
+    "xlsx": "^0.18.5",
     "electron": "^37.2.3",
     "electron-builder": "^25.1.8",
     "electron-vite": "^4.0.0",

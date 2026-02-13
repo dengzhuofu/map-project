@@ -2,19 +2,34 @@ appId: com.electron.app
 productName: GIS 图表生成系统
 directories:
   buildResources: build
+asar: true
+compression: maximum
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
+  - out/**
+  - node_modules/**
+  - package.json
+  - '!**/*.map'
+  - '!**/*.d.ts'
+  - '!**/*.{md,markdown}'
+  - '!**/*.xlsx'
+  - '!**/*.psd'
+  - '!**/.DS_Store'
+  - '!**/.vscode/**'
+  - '!**/.trae/**'
+  - '!**/.pnpm-store/**'
+  - '!src/**'
+  - '!scripts/**'
   - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
+  - '!{.eslintcache,eslint.config.mjs,.editorconfig,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md,开发文档.md}'
+  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml,package-lock.json}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 asarUnpack:
   - resources/**
+  - out/renderer/cesium/**
 win:
   executableName: electron-app
 nsis:
-  artifactName: ${name}-${version}-setup.${ext}
+  artifactName: ${productName}_Setup_v${version}.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always

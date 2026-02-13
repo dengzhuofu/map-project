@@ -41,16 +41,41 @@ const cesiumModuleEntry = existsSync(resolve(cesiumRootPath, 'Source/Cesium.js')
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()]
+    plugins: [externalizeDepsPlugin()],
+    build: {
+      sourcemap: false,
+      minify: 'esbuild'
+    }
   },
   preload: {
-    plugins: [externalizeDepsPlugin()]
+    plugins: [externalizeDepsPlugin()],
+    build: {
+      sourcemap: false,
+      minify: 'esbuild'
+    }
   },
   renderer: {
     resolve: {
       alias: {
         '@renderer': resolve('src/renderer/src'),
         cesium: cesiumModuleEntry
+      }
+    },
+    build: {
+      sourcemap: false,
+      minify: 'esbuild',
+      assetsInlineLimit: 4096,
+      rollupOptions: {
+        output: {
+          manualChunks: (id) => {
+            if (!id.includes('node_modules')) return
+            if (id.includes('node_modules/cesium')) return 'cesium'
+            if (id.includes('node_modules/katex')) return 'katex'
+            if (id.includes('node_modules/xlsx')) return 'xlsx'
+            if (id.includes('node_modules/mathjs')) return 'mathjs'
+            return 'vendor'
+          }
+        }
       }
     },
     plugins: [
