@@ -1,5 +1,5 @@
 appId: com.electron.app
-productName: electron-app
+productName: GIS 图表生成系统
 directories:
   buildResources: build
 files:

@@ -53,7 +53,7 @@ app.whenReady().then(() => {
         ...details.responseHeaders,
         'Content-Security-Policy': [
           "script-src 'self' 'unsafe-inline' 'unsafe-eval' http://*.virtualearth.net https://*.virtualearth.net blob:;" +
-            "connect-src 'self' http://*.virtualearth.net https://*.virtualearth.net https://dev.virtualearth.net http://webrd02.is.autonavi.com http://webst02.is.autonavi.com http://wprd01.is.autonavi.com https://api.cesium.com;" +
+            "connect-src 'self' http://*.virtualearth.net https://*.virtualearth.net https://dev.virtualearth.net http://webrd02.is.autonavi.com http://webst02.is.autonavi.com http://wprd01.is.autonavi.com https://gisserver.tianditu.gov.cn https://*.tianditu.gov.cn https://api.cesium.com;" +
             "img-src 'self' data: https: http:;" +
             "style-src 'self' 'unsafe-inline';" +
             "worker-src 'self' blob:;" + // 允许 worker 来自自身和 Blob URL
@@ -96,6 +96,58 @@ app.whenReady().then(() => {
     const image = await win.webContents.capturePage(rect)
     await writeFile(filePath, image.toPNG())
     return { canceled: false, filePath }
+  })
+
+  ipcMain.handle('tdt:wfs', async (_, { typeName, bbox, maxFeatures } = {}) => {
+    const safeTypeName = typeof typeName === 'string' ? typeName : ''
+    const safeBbox = typeof bbox === 'string' ? bbox : ''
+    const safeMax = Number.isFinite(Number(maxFeatures)) ? Number(maxFeatures) : 3000
+
+    if (!safeTypeName || !safeBbox) {
+      return { ok: false, status: 0, error: 'Missing parameters' }
+    }
+
+    const params = new URLSearchParams({
+      service: 'WFS',
+      version: '1.1.0',
+      request: 'GetFeature',
+      typeName: safeTypeName,
+      srsName: 'EPSG:4326',
+      outputFormat: 'application/json',
+      bbox: safeBbox,
+      maxFeatures: String(safeMax)
+    })
+
+    const urls = [
+      `https://gisserver.tianditu.gov.cn/TDTService/wfs?${params.toString()}`,
+      `http://gisserver.tianditu.gov.cn/TDTService/wfs?${params.toString()}`
+    ]
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 20000)
+    try {
+      for (const url of urls) {
+        try {
+          const res = await fetch(url, { signal: controller.signal })
+          const status = res.status
+          const contentType = res.headers.get('content-type') || ''
+          const text = await res.text()
+
+          if (!res.ok) continue
+          if (!/json/i.test(contentType)) continue
+
+          try {
+            const json = JSON.parse(text)
+            return { ok: true, status, json }
+          } catch (e) {
+            continue
+          }
+        } catch (e) {}
+      }
+      return { ok: false, status: 0, error: 'Request failed' }
+    } finally {
+      clearTimeout(timer)
+    }
   })
 
   ipcMain.handle('mcp:createMap', async (_, params) => {

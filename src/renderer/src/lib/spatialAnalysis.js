@@ -168,6 +168,187 @@ export function computeIDW(points, bounds, width, height, power = 2) {
   return grid;
 }
 
+function solveLinearSystem(A, b) {
+  const n = b.length
+  const M = new Array(n)
+  for (let i = 0; i < n; i++) {
+    M[i] = A[i].slice()
+    M[i].push(b[i])
+  }
+
+  for (let i = 0; i < n; i++) {
+    let maxRow = i
+    let maxVal = Math.abs(M[i][i])
+    for (let r = i + 1; r < n; r++) {
+      const v = Math.abs(M[r][i])
+      if (v > maxVal) {
+        maxVal = v
+        maxRow = r
+      }
+    }
+    if (maxVal < 1e-12) return null
+    if (maxRow !== i) {
+      const tmp = M[i]
+      M[i] = M[maxRow]
+      M[maxRow] = tmp
+    }
+
+    const pivot = M[i][i]
+    for (let c = i; c <= n; c++) M[i][c] /= pivot
+    for (let r = 0; r < n; r++) {
+      if (r === i) continue
+      const f = M[r][i]
+      if (Math.abs(f) < 1e-16) continue
+      for (let c = i; c <= n; c++) M[r][c] -= f * M[i][c]
+    }
+  }
+
+  const x = new Array(n)
+  for (let i = 0; i < n; i++) x[i] = M[i][n]
+  return x
+}
+
+function invertMatrix(A) {
+  const n = A.length
+  const inv = new Array(n)
+  for (let i = 0; i < n; i++) inv[i] = new Array(n).fill(0)
+  for (let i = 0; i < n; i++) inv[i][i] = 1
+
+  for (let col = 0; col < n; col++) {
+    const b = new Array(n)
+    for (let i = 0; i < n; i++) b[i] = inv[i][col]
+    const x = solveLinearSystem(A, b)
+    if (!x) return null
+    for (let i = 0; i < n; i++) inv[i][col] = x[i]
+  }
+  return inv
+}
+
+function variogramModel(model, h, range, sill, nugget) {
+  const x = h / Math.max(1e-9, range)
+  if (model === 'exponential') {
+    return nugget + sill * (1.0 - Math.exp(-3.0 * x))
+  }
+  if (model === 'spherical') {
+    if (x >= 1.0) return nugget + sill
+    return nugget + sill * (1.5 * x - 0.5 * x * x * x)
+  }
+  const g = 1.0 - Math.exp(-3.0 * x * x)
+  return nugget + sill * g
+}
+
+function lngLatToXY(points) {
+  const R = 6371000
+  let lat0 = 0
+  for (const p of points) lat0 += p.lat
+  lat0 /= points.length
+  const cos0 = Math.cos((lat0 * Math.PI) / 180)
+  return points.map((p) => {
+    const x = (p.lng * Math.PI / 180) * R * cos0
+    const y = (p.lat * Math.PI / 180) * R
+    return { x, y }
+  })
+}
+
+function fitVariogram(pointsXY, values, model) {
+  const n = values.length
+  const pairs = []
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const dx = pointsXY[i].x - pointsXY[j].x
+      const dy = pointsXY[i].y - pointsXY[j].y
+      const h = Math.sqrt(dx * dx + dy * dy)
+      const g = 0.5 * (values[i] - values[j]) * (values[i] - values[j])
+      pairs.push({ h, g })
+    }
+  }
+  pairs.sort((a, b) => a.h - b.h)
+  const maxH = pairs.length ? pairs[pairs.length - 1].h : 1
+  const nugget = 0
+  let sill = 0
+  for (const p of pairs) sill = Math.max(sill, p.g)
+  sill = Math.max(1e-9, sill - nugget)
+
+  let bestRange = Math.max(1, maxH * 0.6)
+  let bestErr = Infinity
+  const steps = 20
+  for (let s = 1; s <= steps; s++) {
+    const range = Math.max(1, (maxH * s) / steps)
+    let err = 0
+    for (const p of pairs) {
+      const pred = variogramModel(model, p.h, range, sill, nugget)
+      const d = pred - p.g
+      err += d * d
+    }
+    if (err < bestErr) {
+      bestErr = err
+      bestRange = range
+    }
+  }
+  return { range: bestRange, sill, nugget }
+}
+
+export function computeKriging(points, bounds, width, height, options = {}) {
+  const model = options.model || 'gaussian'
+  const samples = points.map((p) => ({ lng: p.lng, lat: p.lat }))
+  const values = points.map((p) => p.value)
+  const ptsXY = lngLatToXY(samples)
+  const { range, sill, nugget } = fitVariogram(ptsXY, values, model)
+  const n = points.length
+  const K = new Array(n + 1)
+  for (let i = 0; i < n + 1; i++) K[i] = new Array(n + 1).fill(0)
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      const dx = ptsXY[i].x - ptsXY[j].x
+      const dy = ptsXY[i].y - ptsXY[j].y
+      const h = Math.sqrt(dx * dx + dy * dy)
+      K[i][j] = variogramModel(model, h, range, sill, nugget)
+    }
+    K[i][n] = 1
+    K[n][i] = 1
+  }
+  K[n][n] = 0
+  const invK = invertMatrix(K)
+  if (!invK) throw new Error('kriging matrix not invertible')
+
+  const grid = new Float32Array(width * height)
+  const { west, south, east, north } = bounds
+  const stepX = (east - west) / width
+  const stepY = (north - south) / height
+  const R = 6371000
+  let lat0 = 0
+  for (const p of samples) lat0 += p.lat
+  lat0 /= samples.length
+  const cos0 = Math.cos((lat0 * Math.PI) / 180)
+
+  for (let y = 0; y < height; y++) {
+    const lat = north - (y + 0.5) * stepY
+    const yM = (lat * Math.PI / 180) * R
+    for (let x = 0; x < width; x++) {
+      const lng = west + (x + 0.5) * stepX
+      const xM = (lng * Math.PI / 180) * R * cos0
+
+      const k = new Array(n + 1)
+      for (let i = 0; i < n; i++) {
+        const dx = xM - ptsXY[i].x
+        const dy = yM - ptsXY[i].y
+        const h = Math.sqrt(dx * dx + dy * dy)
+        k[i] = variogramModel(model, h, range, sill, nugget)
+      }
+      k[n] = 1
+
+      let z = 0
+      for (let i = 0; i < n; i++) {
+        let w = 0
+        for (let j = 0; j < n + 1; j++) w += invK[i][j] * k[j]
+        z += w * values[i]
+      }
+      grid[y * width + x] = z
+    }
+  }
+  return grid
+}
+
 /**
  * Generates a heatmap texture (Canvas) from grid data.
  * @param {Float32Array} grid - Interpolated values

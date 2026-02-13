@@ -1,21 +1,22 @@
-export const DEFAULT_CLASS_COLORS = ['#2E7D32', '#66BB6A', '#FDD835', '#FB8C00', '#D32F2F']
+//改图例颜色
+export const DEFAULT_CLASS_COLORS = ['#3ca900', '#b7df0e', '#F2E85C', '#f2ab10', '#ff0c00']
 
 // EF (Enrichment Factor) specific configuration
 export const EF_CLASSES = [
-  { max: 1, label: '未富集', color: '#00E400' },      // Green
-  { max: 2, label: '轻微富集', color: '#FFFF00' },    // Yellow
-  { max: 5, label: '中度富集', color: '#FF7E00' },    // Orange
-  { max: 20, label: '显著富集', color: '#FF0000' },   // Red
-  { max: 40, label: '强烈富集', color: '#99004C' },   // Purple
-  { max: Infinity, label: '极强富集', color: '#7E0023' } // Dark Maroon
+  { max: 1, label: '未富集', color: '#3ca900' },
+  { max: 2, label: '轻微富集', color: '#b7df0e' },
+  { max: 5, label: '中度富集', color: '#F2E85C' },
+  { max: 20, label: '显著富集', color: '#f0ad29' },
+  { max: 40, label: '强烈富集', color: '#ff0c00' },
+  { max: Infinity, label: '极强富集', color: '#B4232A' }
 ]
 
 // RI (Potential Ecological Risk Index) specific configuration
 export const RI_CLASSES = [
-  { max: 100, label: '轻微生态风险', color: '#00E400' },      // Green
-  { max: 200, label: '中等生态风险', color: '#FFFF00' },      // Yellow
-  { max: 400, label: '较高生态风险', color: '#FF7E00' },      // Orange
-  { max: Infinity, label: '高生态风险', color: '#FF0000' }    // Red
+  { max: 100, label: '轻微生态风险', color: '#3ca900' },
+  { max: 200, label: '中等生态风险', color: '#F2E85C' },
+  { max: 400, label: '较高生态风险', color: '#f0ad29' },
+  { max: Infinity, label: '高生态风险', color: '#ff0c00' }
 ]
 
 export function getManualClasses(field) {

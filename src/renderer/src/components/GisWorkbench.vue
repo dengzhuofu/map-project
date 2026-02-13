@@ -4,20 +4,40 @@
     <main class="map-view">
       <div class="map-view__canvas" ref="viewerContainer"></div>
       <div class="map-view__overlay">
-        <div class="export-north-arrow" :style="{ transform: `rotate(${northArrowDeg}deg)` }">
-          <div class="export-north-arrow__n">N</div>
-          <div class="export-north-arrow__arrow"></div>
+        <div v-if="fetchingBoundary || inferringBoundary" class="map-loading">
+          <div class="map-loading__card">
+            <div class="map-loading__spinner"></div>
+            <div class="map-loading__text">
+              <div class="map-loading__title">
+                {{ fetchingBoundary ? '正在获取行政区边界' : '正在推断边界轮廓' }}
+              </div>
+              <div class="map-loading__desc">请稍候，正在计算与加载数据…</div>
+            </div>
+          </div>
         </div>
 
-        <div v-if="scaleBar.visible" class="export-scale-bar">
+        <div v-if="tdtHydroStatus.visible" class="hydro-status" :data-state="tdtHydroStatus.state">
+          <span class="hydro-status__label">水系</span>
+          <span class="hydro-status__value">{{ tdtHydroStatus.text }}</span>
+        </div>
+
+        <div v-if="!exporting" class="export-north-arrow" :style="{ transform: `rotate(${northArrowDeg}deg)` }">
+          <div class="export-north-arrow__n">N</div>
+          <svg class="export-north-arrow__icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill-rule="evenodd" d="M12 2 L5 22 L12 18.2 L19 22 Z M12 5.6 L8.4 20.2 L12 17.5 L15.6 20.2 Z" fill="currentColor" />
+          </svg>
+        </div>
+
+        <div v-if="scaleBar.visible && !exporting" class="export-scale-bar">
           <div class="export-scale-bar__ticks" :style="{ width: scaleBar.px + 'px' }">
             <span class="tick-label">0</span>
             <span class="tick-label">{{ scaleBar.midLabel }}</span>
             <span class="tick-label">{{ scaleBar.endLabel }}</span>
           </div>
           <div class="export-scale-bar__bar" :style="{ width: scaleBar.px + 'px' }">
-            <div class="bar-seg bar-seg--left" :style="{ width: scaleBar.px / 2 + 'px' }"></div>
-            <div class="bar-seg bar-seg--right" :style="{ width: scaleBar.px / 2 + 'px' }"></div>
+            <div class="sb-tick sb-tick--start"></div>
+            <div class="sb-tick sb-tick--mid"></div>
+            <div class="sb-tick sb-tick--end"></div>
           </div>
         </div>
       </div>
@@ -33,12 +53,12 @@
           </svg>
         </div>
         <div class="brand-text">
-          <div class="brand-text__main">公式驱动 GIS</div>
+          <div class="brand-text__main">GIS 图表生成系统</div>
           <div class="brand-text__sub">SPATIAL ANALYTICS</div>
         </div>
       </div>
       <div class="action-group">
-        <button class="ui-btn ui-btn--primary" @click="recalculateAndRender">
+        <button class="ui-btn ui-btn--primary" :disabled="workbenchMode === 'result' && !resultPoints.length" @click="recalculateAndRender">
           <span class="icon">▶</span>
           <span>计算并更新</span>
         </button>
@@ -46,10 +66,10 @@
           <span class="icon">🌏</span>
           <span>专业出图</span>
         </button>
-        <button class="ui-btn ui-btn--glass" :disabled="exporting" @click="exportPng">
+        <!-- <button class="ui-btn ui-btn--glass" :disabled="exporting" @click="exportPng">
           <span class="icon">↓</span>
           <span>导出为图片</span>
-        </button>
+        </button> -->
       </div>
     </header>
 
@@ -79,32 +99,99 @@
           </button>
         </div>
         
+        <!-- 模式切换 Tabs -->
+        <div class="mode-tabs">
+          <button 
+            class="mode-tab" 
+            :class="{ active: workbenchMode === 'analysis' }"
+            @click="switchWorkbenchMode('analysis')"
+          >
+            分析模式
+          </button>
+          <button 
+            class="mode-tab" 
+            :class="{ active: workbenchMode === 'result' }"
+            @click="switchWorkbenchMode('result')"
+          >
+            结果展示
+          </button>
+        </div>
+        
         <div class="panel-body custom-scrollbar">
-          <!-- 数据源卡片 -->
-          <section class="ui-card">
-            <div class="ui-card__header">
-              <div class="ui-card__title">
-                <span class="status-dot status-dot--blue"></span>
-                数据源
+          <!-- ================= 分析模式内容 ================= -->
+          <template v-if="workbenchMode === 'analysis'">
+            <!-- 数据源卡片 -->
+            <section class="ui-card">
+              <div class="ui-card__header">
+                <div class="ui-card__title">
+                  <span class="status-dot status-dot--blue"></span>
+                  数据源
+                </div>
+                <div class="ui-card__actions">
+                  <label class="link-btn upload-wrapper">
+                    导入
+                    <input type="file" accept=".xlsx, .xls" @change="handleDataUpload" hidden />
+                  </label>
+                  <button class="link-btn" @click="loadSample">示例</button>
+                  <button class="link-btn" @click="formatJson">格式化</button>
+                </div>
               </div>
-              <div class="ui-card__actions">
-                <label class="link-btn upload-wrapper">
-                  导入
-                  <input type="file" accept=".xlsx, .xls" @change="handleDataUpload" hidden />
-                </label>
-                <button class="link-btn" @click="loadSample">示例</button>
-                <button class="link-btn" @click="formatJson">格式化</button>
+              <div class="ui-card__content">
+                <div class="editor-wrapper">
+                  <textarea v-model="jsonText" class="code-editor" spellcheck="false" placeholder="JSON 数据..."></textarea>
+                </div>
+                <div class="helper-text">{{ jsonHint }}</div>
               </div>
-            </div>
-            <div class="ui-card__content">
-              <div class="editor-wrapper">
-                <textarea v-model="jsonText" class="code-editor" spellcheck="false" placeholder="JSON 数据..."></textarea>
-              </div>
-              <div class="helper-text">{{ jsonHint }}</div>
-            </div>
-          </section>
+            </section>
+          </template>
 
-          <!-- 可视化设置 -->
+          <!-- ================= 结果展示模式内容 ================= -->
+          <template v-if="workbenchMode === 'result'">
+            <!-- 结果导入卡片 -->
+            <section class="ui-card">
+              <div class="ui-card__header">
+                <div class="ui-card__title">
+                  <span class="status-dot status-dot--blue"></span>
+                  结果数据
+                </div>
+                <div class="ui-card__actions">
+                  <label class="link-btn upload-wrapper">
+                    导入结果
+                    <input type="file" accept=".xlsx, .xls" @change="handleResultUpload" hidden />
+                  </label>
+                </div>
+              </div>
+              <div class="ui-card__content">
+                 <div class="helper-text" v-if="!resultPoints.length">
+                   请导入包含经纬度、EF、RI 结果的 Excel 文件
+                 </div>
+                 <div class="stats-matrix" v-else>
+                    <div class="matrix-item" style="width: 100%">
+                      <div class="matrix-label">已加载点位</div>
+                      <div class="matrix-value">{{ resultPoints.length }}</div>
+                    </div>
+                 </div>
+              </div>
+            </section>
+
+            <!-- 结果显示切换 -->
+            <section class="ui-card" v-if="resultPoints.length">
+              <div class="ui-card__header">
+                <div class="ui-card__title">
+                  <span class="status-dot status-dot--green"></span>
+                  显示指标
+                </div>
+              </div>
+              <div class="ui-card__content">
+                <div class="mode-switch">
+                  <button class="switch-item" :class="{active: resultMode==='EF'}" @click="switchResultMode('EF')">EF (富集因子)</button>
+                  <button class="switch-item" :class="{active: resultMode==='RI'}" @click="switchResultMode('RI')">RI (潜在生态风险)</button>
+                </div>
+              </div>
+            </section>
+          </template>
+
+          <!-- 可视化设置 (通用) -->
           <section class="ui-card">
             <div class="ui-card__header">
               <div class="ui-card__title">
@@ -114,9 +201,9 @@
             </div>
             <div class="ui-card__content">
               <label class="ui-checkbox">
-                <input type="checkbox" v-model="showInterpolation">
+                <input type="checkbox" v-model="showInterpolation" :disabled="workbenchMode === 'result' && !resultPoints.length">
                 <span class="checkmark"></span>
-                <span class="label-text">启用空间插值 (热力图)</span>
+                <span class="label-text">启用克里金插值 (热力图)</span>
               </label>
             </div>
           </section>
@@ -147,8 +234,8 @@
             </div>
           </section>
 
-          <!-- 全局常量 (背景值) -->
-          <section class="ui-card">
+          <!-- 全局常量 (仅分析模式) -->
+          <section class="ui-card" v-if="workbenchMode === 'analysis'">
             <div class="ui-card__header">
               <div class="ui-card__title">
                 <span class="status-dot status-dot--purple"></span>
@@ -168,8 +255,8 @@
             </div>
           </section>
 
-          <!-- 计算公式 -->
-          <section class="ui-card">
+          <!-- 计算公式 (仅分析模式) -->
+          <section class="ui-card" v-if="workbenchMode === 'analysis'">
             <div class="ui-card__header">
               <div class="ui-card__title">
                 <span class="status-dot status-dot--green"></span>
@@ -260,7 +347,7 @@
             <div class="ui-card__header">
               <div class="ui-card__title">
                 <span class="status-dot status-dot--orange"></span>
-                计算状态
+                {{ workbenchMode === 'analysis' ? '计算状态' : '统计信息' }}
               </div>
             </div>
             <div class="ui-card__content">
@@ -308,14 +395,18 @@
                  <div v-if="history.length === 0" class="empty-hint">暂无记录</div>
                  <div v-else v-for="item in history" :key="item.id" class="history-item" @click="restoreHistory(item)">
                     <div class="history-item__top">
-                      <span class="mode-tag" :class="item.formulaMode === 'RI' ? 'mode-tag--green' : 'mode-tag--blue'">
-                        {{ item.formulaMode || 'EF' }}
+                      <span class="mode-tag" :class="(item.workbenchMode === 'result' ? item.resultMode : item.formulaMode) === 'RI' ? 'mode-tag--green' : 'mode-tag--blue'">
+                        {{ item.workbenchMode === 'result' ? (item.resultMode || 'EF') : (item.formulaMode || 'EF') }}
                       </span>
+                      <span class="mode-hint">{{ item.workbenchMode === 'result' ? '结果' : '分析' }}</span>
                       <span class="timestamp">{{ item.timestamp }}</span>
                     </div>
-                    <div class="history-item__formula" :title="item.formula">{{ item.formula }}</div>
+                    <div class="history-item__formula" :title="item.workbenchMode === 'result' ? '点位数据' : item.formula">
+                      {{ item.workbenchMode === 'result' ? `点位数据 (${(item.resultPoints || []).length} 点)` : item.formula }}
+                    </div>
                     <div class="history-item__bottom" v-if="item.stats">
-                      {{ item.stats.pointCount }}点 / Max: {{ item.stats.max }}
+                      <span v-if="item.workbenchMode === 'result'">{{ item.stats.pointCount }}点</span>
+                      <span v-else>{{ item.stats.pointCount }}点 / Max: {{ item.stats.max }}</span>
                     </div>
                  </div>
               </div>
@@ -334,30 +425,65 @@
       <div class="legend-title">
         {{ getExportTitle() }}
       </div>
-      <div class="legend-body">
-        <!-- 统一垂直柱状图图例 -->
-        <div class="vertical-legend">
-           <div class="legend-val top">{{ formatValue(stats.max) }}</div>
-           
-           <div class="legend-bar">
-             <div 
-               v-for="(c, idx) in [...classes].reverse()" 
-               :key="idx" 
-               class="legend-block"
-               :style="{ background: c.color }"
-             >
-               <!-- 离散图例显示等级标签 -->
-               <span v-if="c.label" class="block-label">{{ c.label }}</span>
-             </div>
-           </div>
-           
-           <div class="legend-val bottom">{{ formatValue(stats.min) }}</div>
+      <div class="legend-list">
+        <div v-for="(c, idx) in classes" :key="idx" class="legend-item">
+          <span class="legend-swatch" :style="{ background: c.color }"></span>
+          <span class="legend-text">{{ c.label || formatRange(c.min, c.max) }}</span>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="exporting" class="export-axis-frame" :style="exportAxisStyle">
+      <div class="export-axis-frame__pad export-axis-frame__pad--left"></div>
+      <div class="export-axis-frame__pad export-axis-frame__pad--right"></div>
+      <div class="export-axis-frame__pad export-axis-frame__pad--top"></div>
+      <div class="export-axis-frame__pad export-axis-frame__pad--bottom"></div>
+      <div class="export-axis-frame__axis export-axis-frame__axis--y"></div>
+      <div class="export-axis-frame__axis export-axis-frame__axis--y-right"></div>
+      <div class="export-axis-frame__axis export-axis-frame__axis--x"></div>
+      <div class="export-axis-frame__axis export-axis-frame__axis--x-top"></div>
+
+      <div v-for="(t, i) in exportAxes.lonTicks" :key="`lon-${i}`" class="export-axis-frame__tick export-axis-frame__tick--x" :style="{ left: `calc(var(--pad-left) + ${t.px}px)` }">
+        <div class="export-axis-frame__tick-mark"></div>
+        <div class="export-axis-frame__tick-label">{{ t.label }}</div>
+      </div>
+
+      <div v-for="(t, i) in exportAxes.latTicks" :key="`lat-${i}`" class="export-axis-frame__tick export-axis-frame__tick--y" :style="{ top: `calc(var(--pad-top) + ${t.px}px)` }">
+        <div class="export-axis-frame__tick-mark"></div>
+        <div class="export-axis-frame__tick-label">{{ t.label }}</div>
+      </div>
+
+      <div v-for="(t, i) in exportAxes.lonTicks" :key="`lon-top-${i}`" class="export-axis-frame__tick export-axis-frame__tick--x-top" :style="{ left: `calc(var(--pad-left) + ${t.px}px)` }">
+        <div class="export-axis-frame__tick-mark"></div>
+      </div>
+
+      <div v-for="(t, i) in exportAxes.latTicks" :key="`lat-right-${i}`" class="export-axis-frame__tick export-axis-frame__tick--y-right" :style="{ top: `calc(var(--pad-top) + ${t.px}px)` }">
+        <div class="export-axis-frame__tick-mark"></div>
+      </div>
+
+      <div class="export-north-print">
+        <div class="export-north-print__n">N</div>
+        <svg class="export-north-print__icon" :style="{ transform: `rotate(${northArrowDeg}deg)` }" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill-rule="evenodd" d="M12 2 L5 22 L12 18.2 L19 22 Z M12 5.6 L8.4 20.2 L12 17.5 L15.6 20.2 Z" fill="currentColor" />
+        </svg>
+      </div>
+
+      <div v-if="scaleBar.visible" class="export-scale-bar-print">
+        <div class="export-scale-bar-print__ticks" :style="{ width: scaleBar.px + 'px' }">
+          <span class="tick-label">0</span>
+          <span class="tick-label">{{ scaleBar.midLabel }}</span>
+          <span class="tick-label">{{ scaleBar.endLabel }}</span>
+        </div>
+        <div class="export-scale-bar-print__bar" :style="{ width: scaleBar.px + 'px' }">
+          <div class="sb-tick sb-tick--start"></div>
+          <div class="sb-tick sb-tick--mid"></div>
+          <div class="sb-tick sb-tick--end"></div>
         </div>
       </div>
     </div>
 
     <!-- 悬浮图例 (交互用) -->
-    <transition name="fade">
+    <!-- <transition name="fade">
       <div class="floating-panel legend-panel" v-if="classes.length && !exporting">
         <div class="floating-panel__header" @click="isLegendOpen = !isLegendOpen">
           <div class="panel-title">图例分布</div>
@@ -386,10 +512,10 @@
           </div>
         </div>
       </div>
-    </transition>
+    </transition> -->
 
     <!-- 数据预览悬浮窗 -->
-    <transition name="fade">
+    <!-- <transition name="fade">
       <div class="floating-panel table-panel" v-if="computedPoints.length && !exporting">
         <div class="floating-panel__header" @click="isTableOpen = !isTableOpen">
           <div class="panel-title">数据预览 ({{ computedPoints.length }})</div>
@@ -418,10 +544,14 @@
           </div>
         </div>
       </div>
-    </transition>
+    </transition> -->
 
     <!-- 截图裁剪框与控制栏 -->
     <div v-if="exporting" class="crop-layer">
+      <div class="crop-mask crop-mask--top" :style="{ height: cropRect.y + 'px' }"></div>
+      <div class="crop-mask crop-mask--bottom" :style="{ top: (cropRect.y + cropRect.height) + 'px' }"></div>
+      <div class="crop-mask crop-mask--left" :style="{ top: cropRect.y + 'px', height: cropRect.height + 'px', width: cropRect.x + 'px' }"></div>
+      <div class="crop-mask crop-mask--right" :style="{ top: cropRect.y + 'px', height: cropRect.height + 'px', left: (cropRect.x + cropRect.width) + 'px' }"></div>
       <!-- 裁剪框 -->
       <div 
         class="crop-box" 
@@ -456,20 +586,20 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Cartesian2, Cartesian3, Color, EllipsoidGeodesic, Math as CesiumMath, Rectangle, SceneTransforms, SingleTileImageryProvider, UrlTemplateImageryProvider, Viewer, ImageMaterialProperty, PolygonHierarchy } from 'cesium'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Cartesian2, Cartesian3, ClippingPolygon, ClippingPolygonCollection, Color, CustomDataSource, EllipsoidGeodesic, HeightReference, Math as CesiumMath, Rectangle, SceneTransforms, SingleTileImageryProvider, UrlTemplateImageryProvider, Viewer, ImageMaterialProperty, PolygonHierarchy } from 'cesium'
 import * as XLSX from 'xlsx'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import { buildEqualIntervalClasses, computeStats, formatRange, getColorForValue, getManualClasses } from '../lib/classify'
 import { buildFormulaEvaluator, toTex } from '../lib/formulaEngine'
-import { computeConvexHull, computeIDW, generateHeatmapCanvas, smoothPolygon } from '../lib/spatialAnalysis'
+import { computeConvexHull, computeIDW, computeKriging, generateHeatmapCanvas, smoothPolygon } from '../lib/spatialAnalysis'
 
 // UI State
 const isSidebarOpen = ref(true)
 const isLegendOpen = ref(true)
 const isTableOpen = ref(true)
-const showInterpolation = ref(true)
+const showInterpolation = ref(false)
 
 const DEFAULT_JSON = JSON.stringify(
   {
@@ -490,10 +620,10 @@ const DEFAULT_GLOBALS = JSON.stringify({
   Cd_bg: 0.08
 }, null, 2)
 
-const jsonText = ref(DEFAULT_JSON)
-const bgGlobalsText = ref(DEFAULT_GLOBALS)
+const jsonText = ref('{\n  "points": []\n}\n')
+const bgGlobalsText = ref('{}')
 const trGlobalsText = ref('{}')
-const formula = ref('(Ni / Al) / (Ni_bg / Al_bg)')
+const formula = ref('')
 const formulaPreviewHtml = ref('')
 const viewerContainer = ref(null)
 const exporting = ref(false)
@@ -503,6 +633,8 @@ const isMoving = ref(false)
 const resizeHandle = ref('')
 const startPos = ref({ x: 0, y: 0 })
 const startRect = ref({ x: 0, y: 0, width: 0, height: 0 })
+let cropRafId = 0
+let cropPendingClient = null
 
 // Admin Boundary State
 const adminRegionQuery = ref('')
@@ -510,22 +642,172 @@ const fetchingBoundary = ref(false)
 const inferringBoundary = ref(false)
 const adminBoundaryError = ref('')
 const adminBoundaryName = ref('')
+const adminBoundaryAdcode = ref('')
 const adminBoundaryGeoJSON = ref(null)
 const adminBoundaryEntityIds = ref([])
 
 const northArrowDeg = ref(0)
 const scaleBar = ref({ visible: false, px: 120, midLabel: '', endLabel: '' })
+const tdtHydroStatus = ref({ visible: true, state: 'idle', text: '未加载' })
 
 // Formula Builder State
 const showFormulaBuilder = ref(false)
 const fbTarget = ref('')
 const fbRef = ref('')
 
+// 工作台模式状态
+const workbenchMode = ref('result') // 'analysis' | 'result'
+const resultMode = ref('EF') // 'EF' | 'RI'
+const resultPoints = ref([]) // 存储导入的结果数据
+
 // 新增 RI 公式相关状态
 const formulaMode = ref('EF') // 'EF' | 'RI'
 const riSelectedElements = ref([])
 const history = ref([])
-const exportLegendStyle = ref({})
+const EXPORT_FRAME = { left: 56, top: 14, right: 14, bottom: 46 }
+const exportAxes = ref({ lonTicks: [], latTicks: [] })
+const exportAxisStyle = computed(() => {
+  const r = cropRect.value
+  return {
+    left: `${r.x}px`,
+    top: `${r.y}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+    '--pad-left': `${EXPORT_FRAME.left}px`,
+    '--pad-top': `${EXPORT_FRAME.top}px`,
+    '--pad-right': `${EXPORT_FRAME.right}px`,
+    '--pad-bottom': `${EXPORT_FRAME.bottom}px`
+  }
+})
+
+const exportLegendStyle = computed(() => {
+  if (!exporting.value) return {}
+  const r = cropRect.value
+  const x = r.x + EXPORT_FRAME.left + 12
+  const y = r.y + r.height - EXPORT_FRAME.bottom - 12
+  return {
+    left: `${x}px`,
+    top: `${y}px`,
+    transform: 'translateY(-100%)',
+    opacity: 1
+  }
+})
+
+const formatLon = (deg) => {
+  if (!Number.isFinite(deg)) return ''
+  const d = Math.abs(deg)
+  const hemi = deg >= 0 ? 'E' : 'W'
+  return `${d.toFixed(3)}°${hemi}`
+}
+
+const formatLat = (deg) => {
+  if (!Number.isFinite(deg)) return ''
+  const d = Math.abs(deg)
+  const hemi = deg >= 0 ? 'N' : 'S'
+  return `${d.toFixed(3)}°${hemi}`
+}
+
+const pickLonLatFromScreen = (screenX, screenY) => {
+  if (!viewer) return null
+  const canvasRect = viewer.scene.canvas.getBoundingClientRect()
+  const x = screenX - canvasRect.left
+  const y = screenY - canvasRect.top
+  const p = viewer.camera.pickEllipsoid(new Cartesian2(x, y), viewer.scene.globe.ellipsoid)
+  if (!p) return null
+  const c = viewer.scene.globe.ellipsoid.cartesianToCartographic(p)
+  return { lon: CesiumMath.toDegrees(c.longitude), lat: CesiumMath.toDegrees(c.latitude) }
+}
+
+const updateExportAxes = () => {
+  if (!exporting.value || !viewer) {
+    exportAxes.value = { lonTicks: [], latTicks: [] }
+    return
+  }
+
+  const r = cropRect.value
+  const mapW = Math.max(0, r.width - EXPORT_FRAME.left - EXPORT_FRAME.right)
+  const mapH = Math.max(0, r.height - EXPORT_FRAME.top - EXPORT_FRAME.bottom)
+  if (mapW < 80 || mapH < 80) {
+    exportAxes.value = { lonTicks: [], latTicks: [] }
+    return
+  }
+
+  const mapLeft = r.x + EXPORT_FRAME.left
+  const mapTop = r.y + EXPORT_FRAME.top
+  const mapRight = mapLeft + mapW
+  const mapBottom = mapTop + mapH
+
+  const bl = pickLonLatFromScreen(mapLeft + 2, mapBottom - 2)
+  const br = pickLonLatFromScreen(mapRight - 2, mapBottom - 2)
+  const tl = pickLonLatFromScreen(mapLeft + 2, mapTop + 2)
+
+  let lonMin = null
+  let lonMax = null
+  let latMin = null
+  let latMax = null
+
+  if (bl && br && tl) {
+    lonMin = Math.min(bl.lon, br.lon)
+    lonMax = Math.max(bl.lon, br.lon)
+    latMin = Math.min(bl.lat, tl.lat)
+    latMax = Math.max(bl.lat, tl.lat)
+  } else {
+    const rect = viewer.camera.computeViewRectangle(viewer.scene.globe.ellipsoid)
+    if (rect) {
+      lonMin = CesiumMath.toDegrees(rect.west)
+      lonMax = CesiumMath.toDegrees(rect.east)
+      latMin = CesiumMath.toDegrees(rect.south)
+      latMax = CesiumMath.toDegrees(rect.north)
+    }
+  }
+
+  if (!Number.isFinite(lonMin) || !Number.isFinite(lonMax) || !Number.isFinite(latMin) || !Number.isFinite(latMax)) {
+    exportAxes.value = { lonTicks: [], latTicks: [] }
+    return
+  }
+
+  const tickCount = 5
+  const edgeInsetPx = 10
+  const lonTicks = []
+  const latTicks = []
+
+  for (let i = 0; i < tickCount; i++) {
+    const t = tickCount === 1 ? 0 : i / (tickCount - 1)
+    const xPxRaw = t * mapW
+    const yPxRaw = (1 - t) * mapH
+    const xPx = i === 0 ? edgeInsetPx : i === tickCount - 1 ? (mapW - edgeInsetPx) : xPxRaw
+    const yPx = i === 0 ? edgeInsetPx : i === tickCount - 1 ? (mapH - edgeInsetPx) : yPxRaw
+    lonTicks.push({
+      px: xPx,
+      label: formatLon(lonMin + (lonMax - lonMin) * t)
+    })
+    latTicks.push({
+      px: yPx,
+      label: formatLat(latMin + (latMax - latMin) * t)
+    })
+  }
+
+  exportAxes.value = { lonTicks, latTicks }
+}
+
+let exportAxesTimer = null
+watch(exporting, async (v) => {
+  if (!v) {
+    exportAxes.value = { lonTicks: [], latTicks: [] }
+    return
+  }
+  await nextTick()
+  updateExportAxes()
+})
+watch(
+  cropRect,
+  () => {
+    if (!exporting.value) return
+    if (exportAxesTimer) clearTimeout(exportAxesTimer)
+    exportAxesTimer = setTimeout(() => updateExportAxes(), 120)
+  },
+  { deep: true }
+)
 
 const niceScaleLengthMeters = (meters) => {
   if (!Number.isFinite(meters) || meters <= 0) return 0
@@ -640,6 +922,25 @@ const pointInGeometry = (lng, lat, geom) => {
   return false
 }
 
+const extractGeometriesFromGeoJson = (geojson) => {
+  const out = []
+  const pushGeom = (g) => {
+    if (!g) return
+    if (g.type === 'Polygon' || g.type === 'MultiPolygon') out.push(g)
+  }
+  if (!geojson) return out
+  if (geojson.type === 'FeatureCollection') {
+    for (const f of geojson.features || []) pushGeom(f?.geometry)
+    return out
+  }
+  if (geojson.type === 'Feature') {
+    pushGeom(geojson.geometry)
+    return out
+  }
+  pushGeom(geojson)
+  return out
+}
+
 const geometryBounds = (geom) => {
   let minLng = Infinity
   let minLat = Infinity
@@ -717,10 +1018,11 @@ const allSame = (arr) => {
   return arr.every((x) => x === first)
 }
 
-const inferAdminBoundaryFromPoints = async () => {
+const inferAdminBoundaryFromPoints = async (options = { flyTo: true }) => {
   if (!computedPoints.value.length) return
   inferringBoundary.value = true
   adminBoundaryError.value = ''
+  await nextTick()
 
   try {
     const points = computedPoints.value.slice(0, 80)
@@ -751,15 +1053,17 @@ const inferAdminBoundaryFromPoints = async () => {
     if (!cityAdcodes.length) {
       const finalGeo = await fetchGeoJsonByAdcodes(provinceAdcode)
       adminBoundaryName.value = provinceName
+      adminBoundaryAdcode.value = provinceAdcode
       adminBoundaryGeoJSON.value = finalGeo
-      renderAdminBoundaryOnMap(finalGeo)
+      renderAdminBoundaryOnMap(finalGeo, { flyTo: options?.flyTo !== false })
       return
     }
     if (!allSame(cityAdcodes)) {
       const finalGeo = await fetchGeoJsonByAdcodes(provinceAdcode)
       adminBoundaryName.value = provinceName
+      adminBoundaryAdcode.value = provinceAdcode
       adminBoundaryGeoJSON.value = finalGeo
-      renderAdminBoundaryOnMap(finalGeo)
+      renderAdminBoundaryOnMap(finalGeo, { flyTo: options?.flyTo !== false })
       return
     }
 
@@ -788,8 +1092,9 @@ const inferAdminBoundaryFromPoints = async () => {
 
     const finalGeo = await fetchGeoJsonByAdcodes(finalAdcode)
     adminBoundaryName.value = finalName
+    adminBoundaryAdcode.value = finalAdcode
     adminBoundaryGeoJSON.value = finalGeo
-    renderAdminBoundaryOnMap(finalGeo)
+    renderAdminBoundaryOnMap(finalGeo, { flyTo: options?.flyTo !== false })
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e)
     adminBoundaryError.value = msg
@@ -842,9 +1147,12 @@ const getGeoJsonBounds = (geojson) => {
   return { minLng, minLat, maxLng, maxLat }
 }
 
-const renderAdminBoundaryOnMap = (geojson) => {
+const renderAdminBoundaryOnMap = (geojson, options = { flyTo: true }) => {
   if (!viewer || !geojson) return
   clearAdminBoundaryEntities()
+  setBoundaryMaskFromGeoJson(geojson)
+  tdtHydroClipGeometries = extractGeometriesFromGeoJson(geojson)
+  renderAdminLabels()
 
   const addRing = (ring, colorCss) => {
     if (!Array.isArray(ring) || ring.length < 3) return
@@ -859,7 +1167,7 @@ const renderAdminBoundaryOnMap = (geojson) => {
       id,
       polyline: {
         positions: Cartesian3.fromDegreesArray(flat),
-        width: 2,
+        width: 1,
         material: Color.fromCssColorString(colorCss).withAlpha(0.9)
       }
     })
@@ -870,11 +1178,12 @@ const renderAdminBoundaryOnMap = (geojson) => {
     if (!geom) return
     if (geom.type === 'Polygon') {
       const outer = geom.coordinates?.[0]
-      addRing(outer, '#ff003c')
+      //轮廓颜色
+      addRing(outer, '#666')
     } else if (geom.type === 'MultiPolygon') {
       for (const poly of geom.coordinates || []) {
         const outer = poly?.[0]
-        addRing(outer, '#ff003c')
+        addRing(outer, '#666')
       }
     }
   }
@@ -888,18 +1197,138 @@ const renderAdminBoundaryOnMap = (geojson) => {
   }
 
   const b = getGeoJsonBounds(geojson)
-  if (b) {
-    const padLng = Math.max(0.01, (b.maxLng - b.minLng) * 0.15)
-    const padLat = Math.max(0.01, (b.maxLat - b.minLat) * 0.15)
+  if (options?.flyTo && b) {
+    const padLng = Math.max(0.01, (b.maxLng - b.minLng) * 0.28)
+    const padLat = Math.max(0.01, (b.maxLat - b.minLat) * 0.28)
     const rect = Rectangle.fromDegrees(b.minLng - padLng, b.minLat - padLat, b.maxLng + padLng, b.maxLat + padLat)
     viewer.camera.flyTo({ destination: rect, duration: 0.9 })
   }
+
+  if (currentBasemap === 'tianditu-hydro') {
+    ensureTdtHydroOverlay()
+    scheduleTdtHydroOverlayRefresh()
+    Promise.resolve().then(() => refreshTdtHydroOverlay())
+  }
+}
+
+function renderAdminLabels() {
+  if (!viewer) return
+  ensureAdminLabelOverlay()
+  if (!adminLabelDataSource) return
+  adminLabelDataSource.entities.removeAll()
+
+  const boundaryGeoms = tdtHydroClipGeometries
+  const hasBoundary = Array.isArray(boundaryGeoms) && boundaryGeoms.length > 0
+  const insideBoundary = (lng, lat) => {
+    if (!hasBoundary) return false
+    for (const g of boundaryGeoms) {
+      if (pointInGeometry(lng, lat, g)) return true
+    }
+    return false
+  }
+
+  const pickPointFromCoords = (coords) => {
+    if (!coords) return null
+    if (typeof coords[0] === 'number') return coords
+    if (Array.isArray(coords)) {
+      for (const c of coords) {
+        const p = pickPointFromCoords(c)
+        if (p) return p
+      }
+    }
+    return null
+  }
+
+  const labelPointForGeometry = (geom) => {
+    const b = geometryBounds(geom)
+    if (b) {
+      const lng = (b.minLng + b.maxLng) / 2
+      const lat = (b.minLat + b.maxLat) / 2
+      if (insideBoundary(lng, lat)) return { lng, lat }
+    }
+    const p = pickPointFromCoords(geom?.coordinates)
+    if (p && p.length >= 2) {
+      const lng = Number(p[0])
+      const lat = Number(p[1])
+      if (Number.isFinite(lng) && Number.isFinite(lat) && insideBoundary(lng, lat)) return { lng, lat }
+    }
+    return null
+  }
+
+  const addLabel = (lng, lat, text, level) => {
+    if (!Number.isFinite(lng) || !Number.isFinite(lat)) return
+    if (!insideBoundary(lng, lat)) return
+
+    let fontSize = 12
+    if (level === 'self') fontSize = 16
+    if (level === 'city') fontSize = 13
+    if (level === 'district') fontSize = 12
+
+    adminLabelDataSource.entities.add({
+      position: Cartesian3.fromDegrees(lng, lat),
+      label: {
+        text,
+        font: `${fontSize}px "Microsoft YaHei", sans-serif`,
+        fillColor: Color.BLACK.withAlpha(0.92),
+        outlineColor: Color.WHITE.withAlpha(0.9),
+        outlineWidth: 3,
+        pixelOffset: new Cartesian2(0, -10),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY
+      }
+    })
+  }
+
+  const ad = String(adminBoundaryAdcode.value || '').trim()
+  const selfName = String(adminBoundaryName.value || '').trim()
+
+  const selfBounds = adminBoundaryGeoJSON.value ? getGeoJsonBounds(adminBoundaryGeoJSON.value) : null
+  if (selfBounds && selfName) {
+    addLabel((selfBounds.minLng + selfBounds.maxLng) / 2, (selfBounds.minLat + selfBounds.maxLat) / 2, selfName, 'self')
+  }
+
+  if (!ad) return
+  const isProvince = ad.endsWith('0000')
+  const isCity = !isProvince && ad.endsWith('00')
+
+  const fetchAndLabelChildren = async () => {
+    try {
+      if (isProvince) {
+        const cities = await fetchGeoJsonByAdcodes(`${ad}_full`)
+        const feats = Array.isArray(cities?.features) ? cities.features : []
+        for (const f of feats.slice(0, 200)) {
+          const name = f?.properties?.name
+          const geom = f?.geometry
+          if (!name || !geom) continue
+          const p = labelPointForGeometry(geom)
+          if (!p) continue
+          addLabel(p.lng, p.lat, String(name), 'city')
+        }
+        return
+      }
+
+      if (isCity) {
+        const districts = await fetchGeoJsonByAdcodes(`${ad}_full`)
+        const feats = Array.isArray(districts?.features) ? districts.features : []
+        for (const f of feats.slice(0, 240)) {
+          const name = f?.properties?.name
+          const geom = f?.geometry
+          if (!name || !geom) continue
+          const p = labelPointForGeometry(geom)
+          if (!p) continue
+          addLabel(p.lng, p.lat, String(name), 'district')
+        }
+      }
+    } catch (e) {}
+  }
+
+  fetchAndLabelChildren()
 }
 
 const fetchAdminBoundary = async () => {
   if (!adminRegionQuery.value.trim()) return
   adminBoundaryError.value = ''
   fetchingBoundary.value = true
+  await nextTick()
 
   try {
     // @ts-ignore
@@ -936,6 +1365,7 @@ const fetchAdminBoundary = async () => {
     if (!geojson) throw new Error('边界数据格式不支持')
 
     adminBoundaryName.value = resolvedName
+    adminBoundaryAdcode.value = String(info.adcode)
     adminBoundaryGeoJSON.value = geojson
     renderAdminBoundaryOnMap(geojson)
   } catch (e) {
@@ -948,10 +1378,15 @@ const fetchAdminBoundary = async () => {
 
 const clearAdminBoundary = () => {
   adminBoundaryName.value = ''
+  adminBoundaryAdcode.value = ''
   adminBoundaryGeoJSON.value = null
+  tdtHydroClipGeometries = []
   adminBoundaryError.value = ''
   adminRegionQuery.value = ''
   clearAdminBoundaryEntities()
+  setBoundaryMaskFromGeoJson(null)
+  if (tdtHydroDataSource) tdtHydroDataSource.entities.removeAll()
+  if (adminLabelDataSource) adminLabelDataSource.entities.removeAll()
 }
 
 const exportAtlasMap = async () => {
@@ -1021,6 +1456,228 @@ const availableRiElements = computed(() => {
 })
 
 let viewer = null
+let currentBasemap = 'tianditu-hydro'
+const BOUNDARY_MASK_ENTITY_ID = '__boundary_mask__'
+let globeClipCollection = null
+let tdtHydroDataSource = null
+let removeTdtHydroMoveEndListener = null
+let tdtHydroFetchTimer = null
+let tdtHydroAbortController = null
+let lastTdtHydroKey = ''
+let tdtHydroClipGeometries = []
+let adminLabelDataSource = null
+
+function signedAreaLngLat(points) {
+  let sum = 0
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i]
+    const b = points[(i + 1) % points.length]
+    sum += a.lng * b.lat - b.lng * a.lat
+  }
+  return sum / 2
+}
+
+function ensureWindingLngLat(points, winding) {
+  if (!points || points.length < 3) return points || []
+  const area = signedAreaLngLat(points)
+  const isCCW = area > 0
+  if (winding === 'CCW' && !isCCW) return points.slice().reverse()
+  if (winding === 'CW' && isCCW) return points.slice().reverse()
+  return points
+}
+
+function toDegreesArray(points) {
+  const out = []
+  for (const p of points) out.push(p.lng, p.lat)
+  return out
+}
+
+function setBoundaryMask(boundaryLngLat) {
+  if (!viewer) return
+
+  const existing = viewer.entities.getById(BOUNDARY_MASK_ENTITY_ID)
+  if (!boundaryLngLat || boundaryLngLat.length < 3) {
+    clearGlobeClipping()
+    if (existing) viewer.entities.remove(existing)
+    return
+  }
+
+  if (ClippingPolygonCollection.isSupported(viewer.scene)) {
+    setGlobeClippingFromLngLatRings([boundaryLngLat])
+  }
+  if (currentBasemap === 'tianditu-hydro') {
+    if (existing) viewer.entities.remove(existing)
+    return
+  }
+
+  const holeRing = ensureWindingLngLat(boundaryLngLat, 'CW')
+  const outerRing = ensureWindingLngLat(
+    [
+      { lng: -179.999, lat: -89.999 },
+      { lng: 179.999, lat: -89.999 },
+      { lng: 179.999, lat: 89.999 },
+      { lng: -179.999, lat: 89.999 }
+    ],
+    'CCW'
+  )
+
+  const hierarchy = new PolygonHierarchy(
+    Cartesian3.fromDegreesArray(toDegreesArray(outerRing)),
+    [new PolygonHierarchy(Cartesian3.fromDegreesArray(toDegreesArray(holeRing)))]
+  )
+
+  const polygon = {
+    hierarchy,
+    material: Color.WHITE,
+    outline: false,
+    heightReference: HeightReference.CLAMP_TO_GROUND,
+    zIndex: 9999
+  }
+
+  if (existing) {
+    existing.polygon = polygon
+  } else {
+    viewer.entities.add({
+      id: BOUNDARY_MASK_ENTITY_ID,
+      polygon
+    })
+  }
+}
+
+function setBoundaryMaskFromGeoJson(geojson) {
+  if (!viewer) return
+  const existing = viewer.entities.getById(BOUNDARY_MASK_ENTITY_ID)
+  if (!geojson) {
+    clearGlobeClipping()
+    if (existing) viewer.entities.remove(existing)
+    return
+  }
+
+  const holes = []
+
+  const addPolygon = (coords) => {
+    const outer = coords?.[0]
+    if (!Array.isArray(outer) || outer.length < 3) return
+    const ring = []
+    for (const p of outer) {
+      if (!p || p.length < 2) continue
+      const lng = Number(p[0])
+      const lat = Number(p[1])
+      if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue
+      ring.push({ lng, lat })
+    }
+    if (ring.length < 3) return
+    holes.push(ensureWindingLngLat(ring, 'CW'))
+  }
+
+  const handleGeom = (geom) => {
+    if (!geom) return
+    if (geom.type === 'Polygon') {
+      addPolygon(geom.coordinates)
+    } else if (geom.type === 'MultiPolygon') {
+      for (const poly of geom.coordinates || []) addPolygon(poly)
+    }
+  }
+
+  if (geojson.type === 'FeatureCollection') {
+    for (const f of geojson.features || []) handleGeom(f?.geometry)
+  } else if (geojson.type === 'Feature') {
+    handleGeom(geojson.geometry)
+  } else {
+    handleGeom(geojson)
+  }
+
+  if (!holes.length) {
+    clearGlobeClipping()
+    if (existing) viewer.entities.remove(existing)
+    return
+  }
+
+  if (ClippingPolygonCollection.isSupported(viewer.scene)) {
+    setGlobeClippingFromLngLatRings(holes)
+  }
+  if (currentBasemap === 'tianditu-hydro') {
+    if (existing) viewer.entities.remove(existing)
+    return
+  }
+
+  const outerRing = ensureWindingLngLat(
+    [
+      { lng: -179.999, lat: -89.999 },
+      { lng: 179.999, lat: -89.999 },
+      { lng: 179.999, lat: 89.999 },
+      { lng: -179.999, lat: 89.999 }
+    ],
+    'CCW'
+  )
+
+  const holeHierarchies = holes.map(
+    (ring) => new PolygonHierarchy(Cartesian3.fromDegreesArray(toDegreesArray(ring)))
+  )
+
+  const hierarchy = new PolygonHierarchy(Cartesian3.fromDegreesArray(toDegreesArray(outerRing)), holeHierarchies)
+
+  const polygon = {
+    hierarchy,
+    material: Color.WHITE,
+    outline: false,
+    heightReference: HeightReference.CLAMP_TO_GROUND,
+    zIndex: 9999
+  }
+
+  if (existing) {
+    existing.polygon = polygon
+  } else {
+    viewer.entities.add({
+      id: BOUNDARY_MASK_ENTITY_ID,
+      polygon
+    })
+  }
+}
+
+function setGlobeClippingFromLngLatRings(rings) {
+  if (!viewer) return
+  if (!ClippingPolygonCollection.isSupported(viewer.scene)) return
+
+  const clean = (rings || [])
+    .filter((r) => Array.isArray(r) && r.length >= 3)
+    .map((r) => r.filter((p) => p && Number.isFinite(p.lng) && Number.isFinite(p.lat)))
+    .filter((r) => r.length >= 3)
+
+  if (!clean.length) {
+    clearGlobeClipping()
+    return
+  }
+
+  if (!globeClipCollection) {
+    globeClipCollection = new ClippingPolygonCollection({
+      polygons: [],
+      inverse: true,
+      enabled: true
+    })
+  }
+
+  globeClipCollection.enabled = true
+  globeClipCollection.inverse = true
+  globeClipCollection.removeAll()
+
+  for (const ring of clean) {
+    const flat = toDegreesArray(ring)
+    const positions = Cartesian3.fromDegreesArray(flat)
+    globeClipCollection.add(new ClippingPolygon({ positions }))
+  }
+
+  viewer.scene.globe.clippingPolygons = globeClipCollection
+}
+
+function clearGlobeClipping() {
+  if (!viewer) return
+  if (viewer.scene?.globe) viewer.scene.globe.clippingPolygons = undefined
+  if (globeClipCollection) {
+    globeClipCollection.enabled = false
+    globeClipCollection.removeAll()
+  }
+}
 
 const computedPoints = ref([])
 const calcErrors = ref([])
@@ -1512,11 +2169,32 @@ function ensureViewer() {
   const whiteTileUrl =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+8YuoAAAAASUVORK5CYII='
   const whiteProvider = new SingleTileImageryProvider({ url: whiteTileUrl, tileWidth: 256, tileHeight: 256 })
+  const envTdtToken = import.meta?.env?.VITE_TDT_TOKEN || ''
+  const tdtToken = localStorage.getItem('TDT_TOKEN') || envTdtToken
+  const basemap = localStorage.getItem('GIS_BASEMAP') || 'tianditu-hydro'
+  currentBasemap = basemap
+
   const amapLightProvider = new UrlTemplateImageryProvider({
     url: 'https://webrd02.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
     credit: '© 高德地图',
     maximumLevel: 18
   })
+  const tdtVecProvider = tdtToken
+    ? new UrlTemplateImageryProvider({
+        url: `https://t{s}.tianditu.gov.cn/DataServer?T=vec_w&x={x}&y={y}&l={z}&tk=${encodeURIComponent(tdtToken)}`,
+        subdomains: ['0', '1', '2', '3', '4', '5', '6', '7'],
+        credit: '© 天地图',
+        maximumLevel: 18
+      })
+    : null
+  const tdtCvaProvider = tdtToken
+    ? new UrlTemplateImageryProvider({
+        url: `https://t{s}.tianditu.gov.cn/DataServer?T=cva_w&x={x}&y={y}&l={z}&tk=${encodeURIComponent(tdtToken)}`,
+        subdomains: ['0', '1', '2', '3', '4', '5', '6', '7'],
+        credit: '© 天地图',
+        maximumLevel: 18
+      })
+    : null
 
   viewer = new Viewer(viewerContainer.value, {
     infoBox: false,
@@ -1533,20 +2211,286 @@ function ensureViewer() {
 
   viewer.imageryLayers.removeAll()
   viewer.imageryLayers.addImageryProvider(whiteProvider)
-  const baseLayer = viewer.imageryLayers.addImageryProvider(amapLightProvider)
-  baseLayer.brightness = 1.25
-  baseLayer.contrast = 1.08
-  baseLayer.saturation = 0.75
-  baseLayer.gamma = 1.0
+  const hydroOnly = basemap === 'tianditu-hydro'
+  if (!hydroOnly) {
+    let baseLayer = null
+    if (basemap === 'tianditu' && tdtVecProvider) {
+      baseLayer = viewer.imageryLayers.addImageryProvider(tdtVecProvider)
+      viewer.imageryLayers.addImageryProvider(tdtCvaProvider)
+    } else {
+      baseLayer = viewer.imageryLayers.addImageryProvider(amapLightProvider)
+      baseLayer.brightness = 1.18
+      baseLayer.contrast = 1.12
+      baseLayer.saturation = 0.0
+      baseLayer.gamma = 1.02
+    }
+  }
   viewer.scene.backgroundColor = Color.WHITE
   viewer.scene.globe.baseColor = Color.WHITE
   viewer.scene.globe.depthTestAgainstTerrain = false
+  viewer.scene.skyAtmosphere.show = false
+  viewer.scene.fog.enabled = false
+  if (viewer.scene.skyBox) viewer.scene.skyBox.show = false
+  if (viewer.scene.sun) viewer.scene.sun.show = false
+  if (viewer.scene.moon) viewer.scene.moon.show = false
+  viewer.camera.setView({
+    destination: hydroOnly ? Rectangle.fromDegrees(104.0, 29.0, 109.0, 34.0) : Rectangle.fromDegrees(95.0, 20.0, 120.0, 40.0)
+  })
+
+  if (hydroOnly) {
+    ensureTdtHydroOverlay()
+    scheduleTdtHydroOverlayRefresh()
+    Promise.resolve().then(() => refreshTdtHydroOverlay())
+  }
 
   return viewer
 }
 
-function setCameraToPoints(points) {
+function ensureTdtHydroOverlay() {
+  if (!viewer) return
+  if (!tdtHydroDataSource) {
+    tdtHydroDataSource = new CustomDataSource('tdt-hydro')
+    viewer.dataSources.add(tdtHydroDataSource)
+  }
+  if (!removeTdtHydroMoveEndListener) {
+    removeTdtHydroMoveEndListener = viewer.camera.moveEnd.addEventListener(() => {
+      scheduleTdtHydroOverlayRefresh()
+    })
+  }
+}
+
+function ensureAdminLabelOverlay() {
+  if (!viewer) return
+  if (!adminLabelDataSource) {
+    adminLabelDataSource = new CustomDataSource('admin-labels')
+    viewer.dataSources.add(adminLabelDataSource)
+  }
+}
+
+function scheduleTdtHydroOverlayRefresh() {
+  if (!viewer || !tdtHydroDataSource) return
+  if (tdtHydroFetchTimer) window.clearTimeout(tdtHydroFetchTimer)
+  tdtHydroFetchTimer = window.setTimeout(() => {
+    refreshTdtHydroOverlay()
+  }, 320)
+}
+
+async function fetchTdtWfsGeoJson(typeName, bbox, maxFeatures, signal) {
+  try {
+    const api = globalThis?.window?.api
+    if (api?.tdtWfs) {
+      const result = await api.tdtWfs({ typeName, bbox, maxFeatures })
+      return result?.ok ? result.json : null
+    }
+  } catch (e) {}
+
+  const params = new URLSearchParams({
+    service: 'WFS',
+    version: '1.1.0',
+    request: 'GetFeature',
+    typeName,
+    srsName: 'EPSG:4326',
+    outputFormat: 'application/json',
+    bbox,
+    maxFeatures: String(maxFeatures)
+  })
+
+  const url = `https://gisserver.tianditu.gov.cn/TDTService/wfs?${params.toString()}`
+  const res = await fetch(url, { signal })
+  if (!res.ok) return null
+  try {
+    return await res.json()
+  } catch (e) {
+    return null
+  }
+}
+
+function addTdtHydroFeaturesToDataSource(geojson, options) {
+  if (!tdtHydroDataSource) return
+  const { kind } = options
+  //水系网线条颜色
+  const features = Array.isArray(geojson?.features) ? geojson.features : []
+  const waterLineColor = Color.fromCssColorString('#2a7fff').withAlpha(0)
+  //水面颜色
+  const waterFillColor = Color.fromCssColorString('#0077cc').withAlpha(0.5)
+  const hasClip = Array.isArray(tdtHydroClipGeometries) && tdtHydroClipGeometries.length > 0
+  const isInside = (lng, lat) => {
+    if (!hasClip) return false
+    for (const g of tdtHydroClipGeometries) {
+      if (pointInGeometry(lng, lat, g)) return true
+    }
+    return false
+  }
+
+  const addLine = (coords) => {
+    if (!Array.isArray(coords) || coords.length < 2) return
+    let segment = []
+    const flush = () => {
+      if (segment.length < 2) {
+        segment = []
+        return
+      }
+      const positions = segment.map((p) => Cartesian3.fromDegrees(p[0], p[1]))
+      tdtHydroDataSource.entities.add({ polyline: { positions, width: 2, material: waterLineColor } })
+      segment = []
+    }
+
+    for (const c of coords) {
+      if (!Array.isArray(c) || c.length < 2) continue
+      const lon = Number(c[0])
+      const lat = Number(c[1])
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
+      if (isInside(lon, lat)) {
+        segment.push([lon, lat])
+      } else {
+        flush()
+      }
+    }
+    flush()
+  }
+
+  const addPolygon = (rings) => {
+    if (!Array.isArray(rings) || rings.length === 0) return
+    const outer = rings[0]
+    if (!Array.isArray(outer) || outer.length < 3) return
+
+    let sumLng = 0
+    let sumLat = 0
+    let n = 0
+    for (const c of outer) {
+      if (!Array.isArray(c) || c.length < 2) continue
+      const lon = Number(c[0])
+      const lat = Number(c[1])
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
+      sumLng += lon
+      sumLat += lat
+      n += 1
+    }
+    if (!n) return
+    const centroidLng = sumLng / n
+    const centroidLat = sumLat / n
+    if (!isInside(centroidLng, centroidLat)) return
+
+    const positions = []
+    for (const c of outer) {
+      if (!Array.isArray(c) || c.length < 2) continue
+      const lon = Number(c[0])
+      const lat = Number(c[1])
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue
+      positions.push(Cartesian3.fromDegrees(lon, lat))
+    }
+    if (positions.length < 3) return
+    tdtHydroDataSource.entities.add({
+      polygon: { hierarchy: positions, material: waterFillColor, outline: true, outlineColor: waterLineColor }
+    })
+  }
+
+  for (const f of features) {
+    const g = f?.geometry
+    if (!g) continue
+    const t = g.type
+    const c = g.coordinates
+
+    if (kind === 'line') {
+      if (t === 'LineString') addLine(c)
+      if (t === 'MultiLineString') for (const line of c || []) addLine(line)
+      continue
+    }
+
+    if (kind === 'area') {
+      if (t === 'Polygon') addPolygon(c)
+      if (t === 'MultiPolygon') for (const poly of c || []) addPolygon(poly)
+    }
+  }
+}
+
+async function refreshTdtHydroOverlay() {
+  if (!viewer || !tdtHydroDataSource) return
+
+  tdtHydroStatus.value = { ...tdtHydroStatus.value, state: 'loading', text: '加载中…' }
+
+  if (!adminBoundaryGeoJSON.value || !tdtHydroClipGeometries.length) {
+    tdtHydroDataSource.entities.removeAll()
+    lastTdtHydroKey = ''
+    tdtHydroStatus.value = { ...tdtHydroStatus.value, state: 'empty', text: '请先加载行政区边界' }
+    return
+  }
+
+  const b = getGeoJsonBounds(adminBoundaryGeoJSON.value)
+  if (!b) {
+    tdtHydroStatus.value = { ...tdtHydroStatus.value, state: 'error', text: '边界范围计算失败' }
+    return
+  }
+
+  let west = b.minLng
+  let east = b.maxLng
+  let south = b.minLat
+  let north = b.maxLat
+
+  west = Math.max(-179.999, Math.min(179.999, west))
+  east = Math.max(-179.999, Math.min(179.999, east))
+  south = Math.max(-89.999, Math.min(89.999, south))
+  north = Math.max(-89.999, Math.min(89.999, north))
+
+  if (east < west) return
+
+  const spanLng = east - west
+  const spanLat = north - south
+  if (spanLng > 20 || spanLat > 20) {
+    tdtHydroDataSource.entities.removeAll()
+    lastTdtHydroKey = ''
+    tdtHydroStatus.value = { ...tdtHydroStatus.value, state: 'zoom', text: '视野过大，请缩放近一点' }
+    return
+  }
+
+  const key = `${west.toFixed(4)},${south.toFixed(4)},${east.toFixed(4)},${north.toFixed(4)}`
+  if (key === lastTdtHydroKey) return
+  lastTdtHydroKey = key
+
+  if (tdtHydroAbortController) tdtHydroAbortController.abort()
+  tdtHydroAbortController = new AbortController()
+
+  const bbox = `${west},${south},${east},${north},EPSG:4326`
+  const maxSpan = Math.max(spanLng, spanLat)
+  const maxFeatures = Math.max(600, Math.min(3000, Math.round(3600 - maxSpan * 120)))
+  const fetchAreas = maxSpan <= 12
+
+  let hydl = null
+  let hyda = null
+  try {
+    if (fetchAreas) {
+      ;[hydl, hyda] = await Promise.all([
+        fetchTdtWfsGeoJson('HYDL', bbox, maxFeatures, tdtHydroAbortController.signal),
+        fetchTdtWfsGeoJson('HYDA', bbox, maxFeatures, tdtHydroAbortController.signal)
+      ])
+    } else {
+      hydl = await fetchTdtWfsGeoJson('HYDL', bbox, maxFeatures, tdtHydroAbortController.signal)
+    }
+  } catch (e) {
+    tdtHydroStatus.value = { ...tdtHydroStatus.value, state: 'error', text: '请求失败（网络/服务不可达）' }
+    return
+  }
+
+  if (!hydl && !hyda) {
+    tdtHydroStatus.value = { ...tdtHydroStatus.value, state: 'empty', text: '无数据' }
+    return
+  }
+
+  tdtHydroDataSource.entities.removeAll()
+  if (hydl) addTdtHydroFeaturesToDataSource(hydl, { kind: 'line' })
+  if (hyda) addTdtHydroFeaturesToDataSource(hyda, { kind: 'area' })
+
+  const count = tdtHydroDataSource.entities.values.length
+  if (count === 0) {
+    tdtHydroStatus.value = { ...tdtHydroStatus.value, state: 'empty', text: '无数据' }
+  } else {
+    tdtHydroStatus.value = { ...tdtHydroStatus.value, state: 'ok', text: `已加载 ${count} 条` }
+  }
+}
+
+function setCameraToPoints(points, options = {}) {
   if (!viewer || !points.length) return
+  const { padFactor = 0.2 } = options
   let west = points[0].lng
   let east = points[0].lng
   let south = points[0].lat
@@ -1557,8 +2501,8 @@ function setCameraToPoints(points) {
     if (p.lat < south) south = p.lat
     if (p.lat > north) north = p.lat
   }
-  const padLng = Math.max(0.01, (east - west) * 0.2)
-  const padLat = Math.max(0.01, (north - south) * 0.2)
+  const padLng = Math.max(0.01, (east - west) * padFactor)
+  const padLat = Math.max(0.01, (north - south) * padFactor)
   const rect = Rectangle.fromDegrees(west - padLng, south - padLat, east + padLng, north + padLat)
   viewer.camera.flyTo({ destination: rect, duration: 0.9 })
 }
@@ -1574,8 +2518,7 @@ function renderPoints(points, valueClasses) {
       point: {
         pixelSize: 11,
         color: Color.fromCssColorString(colorCss).withAlpha(0.95),
-        outlineColor: Color.fromCssColorString('#0B0F19').withAlpha(0.85),
-        outlineWidth: 2
+        outlineWidth: 0
       }
     })
   }
@@ -1588,39 +2531,72 @@ function renderInterpolationLayer(points, valueClasses) {
   const validPoints = points.filter(p => Number.isFinite(p.value))
   if (validPoints.length < 3) return
 
-  // 2. Compute Convex Hull (Boundary)
-  const hull = computeConvexHull(validPoints.map(p => ({ lng: p.lng, lat: p.lat })))
-  // Use Catmull-Rom smoothing which passes through all control points (no shrinking)
-  const smoothedHull = smoothPolygon(hull)
-  
-  const hierarchy = new PolygonHierarchy(
-    smoothedHull.map(p => Cartesian3.fromDegrees(p.lng, p.lat))
-  )
+  // 2. Boundary mask & heatmap coverage polygon
+  // 规则：
+  // - 有行政区边界：热力图按「行政区 bbox」铺满，再由 mask 裁切到边界内
+  // - 无行政区边界：退回凸包轮廓
+  let bounds = null
+  let hierarchy = null
 
-  // 3. Compute IDW Grid
-  let minLng = validPoints[0].lng, maxLng = validPoints[0].lng
-  let minLat = validPoints[0].lat, maxLat = validPoints[0].lat
-  for (const p of validPoints) {
-    if (p.lng < minLng) minLng = p.lng
-    if (p.lng > maxLng) maxLng = p.lng
-    if (p.lat < minLat) minLat = p.lat
-    if (p.lat > maxLat) maxLat = p.lat
-  }
-  
-  // Add some padding to grid bounds to ensure coverage
-  const padX = (maxLng - minLng) * 0.1 || 0.01
-  const padY = (maxLat - minLat) * 0.1 || 0.01
-  const bounds = {
-    west: minLng - padX,
-    south: minLat - padY,
-    east: maxLng + padX,
-    north: maxLat + padY
+  if (adminBoundaryGeoJSON.value) {
+    setBoundaryMaskFromGeoJson(adminBoundaryGeoJSON.value)
+    const b = getGeoJsonBounds(adminBoundaryGeoJSON.value)
+    if (b) {
+      const padLng = Math.max(0.01, (b.maxLng - b.minLng) * 0.02)
+      const padLat = Math.max(0.01, (b.maxLat - b.minLat) * 0.02)
+      bounds = {
+        west: b.minLng - padLng,
+        south: b.minLat - padLat,
+        east: b.maxLng + padLng,
+        north: b.maxLat + padLat
+      }
+      const ring = [
+        { lng: bounds.west, lat: bounds.south },
+        { lng: bounds.east, lat: bounds.south },
+        { lng: bounds.east, lat: bounds.north },
+        { lng: bounds.west, lat: bounds.north }
+      ]
+      hierarchy = new PolygonHierarchy(ring.map(p => Cartesian3.fromDegrees(p.lng, p.lat)))
+    }
   }
 
-  // Increase resolution for smoother visuals
-  const width = 512
-  const height = 512
-  const grid = computeIDW(validPoints, bounds, width, height, 2.5) // Slightly higher power for tighter hotspots
+  if (!bounds || !hierarchy) {
+    // Compute Convex Hull (Boundary)
+    const hull = computeConvexHull(validPoints.map(p => ({ lng: p.lng, lat: p.lat })))
+    // Use Catmull-Rom smoothing which passes through all control points (no shrinking)
+    const smoothedHull = smoothPolygon(hull)
+    setBoundaryMask(smoothedHull)
+
+    hierarchy = new PolygonHierarchy(smoothedHull.map(p => Cartesian3.fromDegrees(p.lng, p.lat)))
+
+    // Grid bounds from sample points
+    let minLng = validPoints[0].lng, maxLng = validPoints[0].lng
+    let minLat = validPoints[0].lat, maxLat = validPoints[0].lat
+    for (const p of validPoints) {
+      if (p.lng < minLng) minLng = p.lng
+      if (p.lng > maxLng) maxLng = p.lng
+      if (p.lat < minLat) minLat = p.lat
+      if (p.lat > maxLat) maxLat = p.lat
+    }
+    const padX = (maxLng - minLng) * 0.1 || 0.01
+    const padY = (maxLat - minLat) * 0.1 || 0.01
+    bounds = {
+      west: minLng - padX,
+      south: minLat - padY,
+      east: maxLng + padX,
+      north: maxLat + padY
+    }
+  }
+
+  // 3. Compute Grid (Kriging)
+  const width = 384
+  const height = 384
+  let grid
+  try {
+    grid = computeKriging(validPoints, bounds, width, height, { model: 'gaussian' })
+  } catch (e) {
+    grid = computeIDW(validPoints, bounds, width, height, 2.0)
+  }
 
   // 4. Generate Texture
   // Check if we are using manual classes (EF) which have specific thresholds
@@ -1669,52 +2645,188 @@ function renderInterpolationLayer(points, valueClasses) {
         image: canvas,
         transparent: true
       }),
-      outline: true,
-      outlineColor: Color.WHITE.withAlpha(0.5),
-      height: 0, // Clamped to ground if terrain exists, but here using flat
+      outline: false,
+      heightReference: HeightReference.CLAMP_TO_GROUND,
+      zIndex: 10
     }
   })
 }
 
-function saveHistory() {
-  // Only save if we have computed points
+const HISTORY_KEY = 'gis_workbench_history'
+const HISTORY_LIMIT = 30
+
+function pushHistory(item) {
+  const newHistory = [item, ...history.value].slice(0, HISTORY_LIMIT)
+  history.value = newHistory
+  localStorage.setItem(HISTORY_KEY, JSON.stringify(newHistory))
+}
+
+function saveAnalysisHistory() {
   if (computedPoints.value.length === 0) return
 
-  const item = {
+  pushHistory({
     id: Date.now(),
     timestamp: new Date().toLocaleString(),
+    workbenchMode: 'analysis',
     formulaMode: formulaMode.value,
     formula: formula.value,
     jsonText: jsonText.value,
     bgGlobalsText: bgGlobalsText.value,
     trGlobalsText: trGlobalsText.value,
-    stats: { 
-      pointCount: stats.value.pointCount, 
-      max: formatValue(stats.value.max) 
+    showInterpolation: showInterpolation.value,
+    stats: {
+      pointCount: stats.value.pointCount,
+      max: formatValue(stats.value.max)
     }
-  }
-  
-  const newHistory = [item, ...history.value].slice(0, 20)
-  history.value = newHistory
-  localStorage.setItem('gis_workbench_history', JSON.stringify(newHistory))
+  })
+}
+
+function saveResultHistory() {
+  if (!resultPoints.value.length) return
+  const pts = resultPoints.value.slice(0, 5000)
+
+  pushHistory({
+    id: Date.now(),
+    timestamp: new Date().toLocaleString(),
+    workbenchMode: 'result',
+    resultMode: resultMode.value,
+    showInterpolation: showInterpolation.value,
+    resultPoints: pts,
+    stats: {
+      pointCount: pts.length
+    }
+  })
 }
 
 function clearHistory() {
   if(!confirm('确定清空历史记录？')) return
   history.value = []
-  localStorage.removeItem('gis_workbench_history')
+  localStorage.removeItem(HISTORY_KEY)
 }
 
-function restoreHistory(item) {
+async function restoreHistory(item) {
   if (!confirm(`确定恢复这条记录吗？(${item.timestamp})\n当前未保存的内容将丢失。`)) return
+
+  const mode = item.workbenchMode || 'analysis'
+  clearAdminBoundaryEntities()
+  adminBoundaryGeoJSON.value = null
+  adminBoundaryName.value = ''
+  adminBoundaryError.value = ''
+
+  if (mode === 'result') {
+    workbenchMode.value = 'result'
+    resultMode.value = item.resultMode || 'EF'
+    showInterpolation.value = item.showInterpolation ?? false
+    resultPoints.value = Array.isArray(item.resultPoints) ? item.resultPoints : []
+    recalculateAndRender(false)
+    await nextTick()
+
+    await inferAdminBoundaryFromPoints({ flyTo: true })
+    if (!adminBoundaryGeoJSON.value && computedPoints.value.length >= 3) {
+      const hull = computeConvexHull(computedPoints.value.map((p) => ({ lng: p.lng, lat: p.lat })))
+      const smoothedHull = smoothPolygon(hull)
+      setBoundaryMask(smoothedHull)
+      setCameraToPoints(smoothedHull, { padFactor: 0.28 })
+    } else if (!adminBoundaryGeoJSON.value && resultPoints.value.length) {
+      setCameraToPoints(resultPoints.value)
+    }
+    return
+  }
+
+  workbenchMode.value = 'analysis'
+  showInterpolation.value = item.showInterpolation ?? showInterpolation.value
   jsonText.value = item.jsonText
-  bgGlobalsText.value = item.bgGlobalsText || item.globalsText // Fallback for old history
+  bgGlobalsText.value = item.bgGlobalsText || item.globalsText
   trGlobalsText.value = item.trGlobalsText || '{}'
   formula.value = item.formula
   formulaMode.value = item.formulaMode || 'EF'
-  
-  // Restore without saving again
-  setTimeout(() => recalculateAndRender(false), 10)
+
+  recalculateAndRender(false)
+  await nextTick()
+  await inferAdminBoundaryFromPoints({ flyTo: false })
+}
+
+function switchWorkbenchMode(mode) {
+  workbenchMode.value = mode
+  recalculateAndRender(false)
+}
+
+function switchResultMode(mode) {
+  resultMode.value = mode
+  recalculateAndRender(false)
+}
+
+async function handleResultUpload(event) {
+  const file = event.target.files[0]
+  if (!file) return
+
+  try {
+    const arrayBuffer = await file.arrayBuffer()
+    const workbook = XLSX.read(arrayBuffer)
+    const firstSheetName = workbook.SheetNames[0]
+    const worksheet = workbook.Sheets[firstSheetName]
+    
+    // Read as json with header support
+    const rawData = XLSX.utils.sheet_to_json(worksheet)
+    if (!rawData || rawData.length === 0) throw new Error('文件内容为空')
+
+    // Parse specific columns: lng, lat, EF, RI
+    const points = []
+    
+    // 灵活匹配列名
+    const findKey = (row, candidates) => {
+      const keys = Object.keys(row)
+      for (const k of keys) {
+        if (candidates.some(c => k.toLowerCase().trim() === c.toLowerCase())) return k
+      }
+      return null
+    }
+
+    for (let i = 0; i < rawData.length; i++) {
+      const row = rawData[i]
+      
+      const lngKey = findKey(row, ['lng', 'longitude', '经度'])
+      const latKey = findKey(row, ['lat', 'latitude', '纬度'])
+      const efKey = findKey(row, ['EF', '富集因子'])
+      const riKey = findKey(row, ['RI', '生态风险', '风险'])
+      const idKey = findKey(row, ['id', '点位', 'point'])
+
+      if (lngKey && latKey) {
+         points.push({
+           id: idKey ? row[idKey] : `R${i}`,
+           lng: parseFloat(row[lngKey]),
+           lat: parseFloat(row[latKey]),
+           EF: efKey ? parseFloat(row[efKey]) : null,
+           RI: riKey ? parseFloat(row[riKey]) : null
+         })
+      }
+    }
+
+    if (points.length === 0) throw new Error('未找到有效的经纬度数据')
+    
+    showInterpolation.value = false
+    resultPoints.value = points
+    // Switch to result mode if not already
+    // workbenchMode.value = 'result' // User is already in result mode to see this button
+    recalculateAndRender(false)
+
+    await inferAdminBoundaryFromPoints({ flyTo: true })
+    if (!adminBoundaryGeoJSON.value && computedPoints.value.length >= 3) {
+      const hull = computeConvexHull(computedPoints.value.map((p) => ({ lng: p.lng, lat: p.lat })))
+      const smoothedHull = smoothPolygon(hull)
+      setBoundaryMask(smoothedHull)
+      setCameraToPoints(smoothedHull, { padFactor: 0.28 })
+    } else if (!adminBoundaryGeoJSON.value) {
+      setCameraToPoints(points)
+    }
+
+    saveResultHistory()
+    
+  } catch (e) {
+    alert(`结果导入失败: ${e.message}`)
+  } finally {
+    event.target.value = ''
+  }
 }
 
 function recalculateAndRender(shouldSave = true) {
@@ -1722,6 +2834,58 @@ function recalculateAndRender(shouldSave = true) {
   calcErrors.value = []
   classes.value = []
 
+  // Logic Branch based on Mode
+  if (workbenchMode.value === 'result') {
+    // === 结果模式逻辑 ===
+    if (!resultPoints.value.length) {
+      computedPoints.value = []
+      if (viewer) viewer.entities.removeAll()
+      clearGlobeClipping()
+      if (viewer) {
+        const existing = viewer.entities.getById(BOUNDARY_MASK_ENTITY_ID)
+        if (existing) viewer.entities.remove(existing)
+      }
+      return
+    }
+
+    const mode = resultMode.value // 'EF' or 'RI'
+    const computed = resultPoints.value.map(p => ({
+      ...p,
+      data: { EF: p.EF, RI: p.RI }, // Put in data for consistency
+      value: mode === 'EF' ? p.EF : p.RI
+    }))
+    
+    computedPoints.value = computed
+    
+    // Build classes
+    const values = computed.map(p => p.value).filter(v => Number.isFinite(v))
+    
+    // Use manual classes if defined for EF/RI, otherwise auto
+    let valueClasses = getManualClasses(mode)
+    if (!valueClasses) {
+      valueClasses = buildEqualIntervalClasses(values, { classCount: 5 })
+    }
+    classes.value = valueClasses
+
+    ensureViewer()
+    viewer.entities.removeAll()
+    if (adminBoundaryGeoJSON.value) renderAdminBoundaryOnMap(adminBoundaryGeoJSON.value, { flyTo: false })
+
+    if (showInterpolation.value) {
+      if (computed.length < 3) {
+        renderPoints(computed, valueClasses)
+      } else {
+        renderInterpolationLayer(computed, valueClasses)
+      }
+    } else {
+      renderPoints(computed, valueClasses)
+    }
+    
+    // Don't save history in result mode for now (or could save separately)
+    return
+  }
+
+  // === 分析模式逻辑 (原有逻辑) ===
   let points
   try {
     points = parsePointsFromJson(jsonText.value)
@@ -1841,6 +3005,7 @@ function recalculateAndRender(shouldSave = true) {
 
   ensureViewer()
   viewer.entities.removeAll() // Clear all entities before rendering new layers
+  if (adminBoundaryGeoJSON.value) renderAdminBoundaryOnMap(adminBoundaryGeoJSON.value, { flyTo: false })
   
   if (showInterpolation.value) {
     if (computed.length < 3) {
@@ -1856,7 +3021,7 @@ function recalculateAndRender(shouldSave = true) {
   setCameraToPoints(computed)
   
   if (shouldSave && computed.length > 0 && errors.length < computed.length) {
-    saveHistory()
+    saveAnalysisHistory()
   }
 }
 
@@ -1864,6 +3029,8 @@ function loadSample() {
   jsonText.value = DEFAULT_JSON
   bgGlobalsText.value = DEFAULT_GLOBALS
   trGlobalsText.value = '{}'
+  formulaMode.value = 'EF'
+  formula.value = '(Ni / Al) / (Ni_bg / Al_bg)'
   recalculateAndRender(false)
 }
 
@@ -1932,11 +3099,6 @@ async function exportPng() {
   if (!viewerContainer.value || !viewer) return
 
   exporting.value = true
-  
-  // 1. Initial render to ensure element exists (but hide it initially)
-  exportLegendStyle.value = { opacity: 0 }
-  
-  // Wait for UI to hide
   await new Promise(resolve => setTimeout(resolve, 100))
   
   // 2. Calculate Heatmap/Content Bounds
@@ -1961,9 +3123,25 @@ async function exportPng() {
 
       if (positions.length > 0) {
          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+         const canvasRect = viewer.scene.canvas.getBoundingClientRect()
+         const toCanvasXY = (pos) => {
+           const st = SceneTransforms
+           const p =
+             (st?.wgs84ToWindowCoordinates && st.wgs84ToWindowCoordinates(viewer.scene, pos)) ||
+             (st?.worldToWindowCoordinates && st.worldToWindowCoordinates(viewer.scene, pos)) ||
+             viewer.scene.cartesianToCanvasCoordinates(pos)
+           if (!p) return null
+           const x = Number(p.x)
+           const y = Number(p.y)
+           if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+           if (x >= canvasRect.left && x <= canvasRect.right && y >= canvasRect.top && y <= canvasRect.bottom) {
+             return { x: x - canvasRect.left, y: y - canvasRect.top }
+           }
+           return { x, y }
+         }
          
          positions.forEach(pos => {
-             const windowPos = SceneTransforms.wgs84ToWindowCoordinates(viewer.scene, pos)
+             const windowPos = toCanvasXY(pos)
              if (windowPos) {
                  if (windowPos.x < minX) minX = windowPos.x
                  if (windowPos.x > maxX) maxX = windowPos.x
@@ -1980,91 +3158,44 @@ async function exportPng() {
       console.error('Failed to calc bounds', e)
   }
 
-  // 3. Determine Legend Position
   const containerRect = viewerContainer.value.getBoundingClientRect()
-  
-  // Default Position (Center-ish) if bounds fail
-  let targetX = containerRect.width * 0.2
-  let targetY = containerRect.height * 0.20
-  
   if (contentBounds) {
-      // Position at Top-Left of Content (Heatmap)
-      targetX = contentBounds.x
-      // Move legend up to avoid overlap with map content
-      targetY = contentBounds.y - 60 
-      
-      // Safety padding to ensure it's not off-screen
-      // We allow it to overlap the map, as requested (near heatmap)
-      // But keep it within the container
-      if (targetX < 20) targetX = 20
-      if (targetY < 20) targetY = 20
-      
-      // Also ensure it doesn't go too far right/bottom (though unlikely for top-left)
-      if (targetX > containerRect.width - 200) targetX = containerRect.width - 200
+    const minW = Math.max(140, containerRect.width * 0.15)
+    const minH = Math.max(140, containerRect.height * 0.15)
+    if (contentBounds.width < minW || contentBounds.height < minH) contentBounds = null
   }
-  
-  // Apply position
-  exportLegendStyle.value = {
-      top: `${targetY}px`,
-      left: `${targetX}px`,
-      opacity: 1
-  }
-  
-  // Wait for Legend to Render at new position
-  await new Promise(resolve => setTimeout(resolve, 100))
-  
-  // 4. Calculate Final Crop Rect
+  // 3. Calculate Final Crop Rect
   try {
-      // Get actual rendered legend bounds
-      const legendEl = document.querySelector('.export-legend-print')
-      const legendRect = legendEl ? legendEl.getBoundingClientRect() : null
-      const northEl = document.querySelector('.export-north-arrow')
-      const northRect = northEl ? northEl.getBoundingClientRect() : null
-      const scaleEl = document.querySelector('.export-scale-bar')
-      const scaleRect = scaleEl ? scaleEl.getBoundingClientRect() : null
-      
       let finalX = containerRect.x
       let finalY = containerRect.y
       let finalW = containerRect.width
       let finalH = containerRect.height
       
-      if (contentBounds && (legendRect || northRect || scaleRect)) {
-          // contentBounds is relative to Canvas (which we assume is at containerRect.x/y)
-          // Let's use containerRect to be safe.
+      if (contentBounds) {
           const cX = containerRect.x
           const cY = containerRect.y
-          
-          // Heatmap Rect (Global Screen Coords)
           const hX = cX + contentBounds.x
           const hY = cY + contentBounds.y
           const hW = contentBounds.width
           const hH = contentBounds.height
-          
-          // Union Rect
-          const rects = [{ x: hX, y: hY, w: hW, h: hH }]
-          if (legendRect) rects.push({ x: legendRect.x, y: legendRect.y, w: legendRect.width, h: legendRect.height })
-          if (northRect) rects.push({ x: northRect.x, y: northRect.y, w: northRect.width, h: northRect.height })
-          if (scaleRect) rects.push({ x: scaleRect.x, y: scaleRect.y, w: scaleRect.width, h: scaleRect.height })
-
-          const minX = Math.min(...rects.map(r => r.x))
-          const minY = Math.min(...rects.map(r => r.y))
-          const maxRight = Math.max(...rects.map(r => r.x + r.w))
-          const maxBottom = Math.max(...rects.map(r => r.y + r.h))
-          
-          // Padding
-          const padding = 30
-          
-          finalX = Math.max(0, minX - padding)
-          finalY = Math.max(0, minY - padding)
-          finalW = (maxRight - minX) + (padding * 2)
-          finalH = (maxBottom - minY) + (padding * 2)
+          const padding = 36
+          finalX = Math.max(0, hX - padding)
+          finalY = Math.max(0, hY - padding)
+          finalW = hW + (padding * 2)
+          finalH = hH + (padding * 2)
       } else {
+        //调节裁剪框宽高
          // Fallback default: center 60%
-         finalW = containerRect.width * 0.6
-         finalH = containerRect.height * 0.6
+         finalW = containerRect.width * 0.7
+         finalH = containerRect.height * 0.7
          finalX = containerRect.x + (containerRect.width - finalW) / 2
          finalY = containerRect.y + (containerRect.height - finalH) / 2
       }
+
+      finalX = finalX - EXPORT_FRAME.left
+      finalY = finalY - EXPORT_FRAME.top
+      finalW = finalW + EXPORT_FRAME.left + EXPORT_FRAME.right
+      finalH = finalH + EXPORT_FRAME.top + EXPORT_FRAME.bottom
       
       // Limit initial size to max 80% of container
       const maxW = containerRect.width * 0.8
@@ -2089,6 +3220,8 @@ async function exportPng() {
 
       // Initialize Crop Box instead of exporting directly
       cropRect.value = { x: finalX, y: finalY, width: finalW, height: finalH }
+      await nextTick()
+      updateExportAxes()
       
   } catch(e) {
     console.error(e)
@@ -2131,8 +3264,8 @@ function startMove(e) {
   isMoving.value = true
   startPos.value = { x: e.clientX, y: e.clientY }
   startRect.value = { ...cropRect.value }
-  document.addEventListener('mousemove', onMove)
-  document.addEventListener('mouseup', stopInteraction)
+  document.addEventListener('mousemove', onMove, { passive: true })
+  document.addEventListener('mouseup', stopInteraction, { passive: true })
 }
 
 function startResize(handle, e) {
@@ -2140,52 +3273,98 @@ function startResize(handle, e) {
   resizeHandle.value = handle
   startPos.value = { x: e.clientX, y: e.clientY }
   startRect.value = { ...cropRect.value }
-  document.addEventListener('mousemove', onResize)
-  document.addEventListener('mouseup', stopInteraction)
+  document.addEventListener('mousemove', onResize, { passive: true })
+  document.addEventListener('mouseup', stopInteraction, { passive: true })
 }
 
 function onMove(e) {
   if (!isMoving.value) return
-  const dx = e.clientX - startPos.value.x
-  const dy = e.clientY - startPos.value.y
-  cropRect.value.x = startRect.value.x + dx
-  cropRect.value.y = startRect.value.y + dy
+  cropPendingClient = { x: e.clientX, y: e.clientY, type: 'move' }
+  if (cropRafId) return
+  cropRafId = requestAnimationFrame(() => {
+    cropRafId = 0
+    if (!cropPendingClient || !isMoving.value) return
+    const dx = cropPendingClient.x - startPos.value.x
+    const dy = cropPendingClient.y - startPos.value.y
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const w = startRect.value.width
+    const h = startRect.value.height
+    const nx = Math.max(0, Math.min(vw - w, startRect.value.x + dx))
+    const ny = Math.max(0, Math.min(vh - h, startRect.value.y + dy))
+    cropRect.value.x = nx
+    cropRect.value.y = ny
+  })
 }
 
 function onResize(e) {
   if (!isResizing.value) return
-  const dx = e.clientX - startPos.value.x
-  const dy = e.clientY - startPos.value.y
-  const s = startRect.value
-  
-  if (resizeHandle.value.includes('e')) cropRect.value.width = Math.max(50, s.width + dx)
-  if (resizeHandle.value.includes('s')) cropRect.value.height = Math.max(50, s.height + dy)
-  if (resizeHandle.value.includes('w')) {
-    const w = Math.max(50, s.width - dx)
-    // Only update x if width change is valid
-    if (w >= 50) {
-        cropRect.value.x = s.x + (s.width - w)
-        cropRect.value.width = w
+  cropPendingClient = { x: e.clientX, y: e.clientY, type: 'resize' }
+  if (cropRafId) return
+  cropRafId = requestAnimationFrame(() => {
+    cropRafId = 0
+    if (!cropPendingClient || !isResizing.value) return
+
+    const dx = cropPendingClient.x - startPos.value.x
+    const dy = cropPendingClient.y - startPos.value.y
+    const s = startRect.value
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const minW = 80
+    const minH = 80
+
+    let x = s.x
+    let y = s.y
+    let w = s.width
+    let h = s.height
+
+    if (resizeHandle.value.includes('e')) w = Math.max(minW, s.width + dx)
+    if (resizeHandle.value.includes('s')) h = Math.max(minH, s.height + dy)
+    if (resizeHandle.value.includes('w')) {
+      w = Math.max(minW, s.width - dx)
+      x = s.x + (s.width - w)
     }
-  }
-  if (resizeHandle.value.includes('n')) {
-    const h = Math.max(50, s.height - dy)
-    if (h >= 50) {
-        cropRect.value.y = s.y + (s.height - h)
-        cropRect.value.height = h
+    if (resizeHandle.value.includes('n')) {
+      h = Math.max(minH, s.height - dy)
+      y = s.y + (s.height - h)
     }
-  }
+
+    if (x < 0) {
+      w = Math.max(minW, w + x)
+      x = 0
+    }
+    if (y < 0) {
+      h = Math.max(minH, h + y)
+      y = 0
+    }
+    if (x + w > vw) w = Math.max(minW, vw - x)
+    if (y + h > vh) h = Math.max(minH, vh - y)
+
+    cropRect.value.x = x
+    cropRect.value.y = y
+    cropRect.value.width = w
+    cropRect.value.height = h
+  })
 }
 
 function stopInteraction() {
   isMoving.value = false
   isResizing.value = false
+  cropPendingClient = null
+  if (cropRafId) {
+    cancelAnimationFrame(cropRafId)
+    cropRafId = 0
+  }
   document.removeEventListener('mousemove', onMove)
   document.removeEventListener('mousemove', onResize)
   document.removeEventListener('mouseup', stopInteraction)
 }
 
 function getExportTitle() {
+  if (workbenchMode.value === 'result') {
+    if (resultMode.value === 'EF') return '结果展示: 富集因子 (EF)'
+    if (resultMode.value === 'RI') return '结果展示: 生态风险 (RI)'
+  }
   if (formulaMode.value === 'EF') {
     return fbTarget.value ? `${fbTarget.value} (EF)` : '富集因子 (EF)'
   }
@@ -2203,7 +3382,7 @@ onMounted(() => {
   }
   // Load History
   try {
-    const raw = localStorage.getItem('gis_workbench_history')
+    const raw = localStorage.getItem(HISTORY_KEY)
     if (raw) history.value = JSON.parse(raw)
   } catch(e) {}
   
@@ -2215,6 +3394,26 @@ onUnmounted(() => {
     try {
       viewer.camera.changed.removeEventListener(updateNorthAndScale)
     } catch (e) {}
+    if (removeTdtHydroMoveEndListener) {
+      try {
+        removeTdtHydroMoveEndListener()
+      } catch (e) {}
+      removeTdtHydroMoveEndListener = null
+    }
+    if (tdtHydroFetchTimer) {
+      window.clearTimeout(tdtHydroFetchTimer)
+      tdtHydroFetchTimer = null
+    }
+    if (tdtHydroAbortController) {
+      try {
+        tdtHydroAbortController.abort()
+      } catch (e) {}
+      tdtHydroAbortController = null
+    }
+    tdtHydroDataSource = null
+    lastTdtHydroKey = ''
+    tdtHydroClipGeometries = []
+    adminLabelDataSource = null
     viewer.destroy()
     viewer = null
   }
@@ -2250,6 +3449,7 @@ $c-text-dim: #354a50;      // Dark Cyan Grey
 
 // 视觉效果
 $s-blur: 4px;              // Sharp blur
+
 $s-glow: 0 0 10px rgba(0, 240, 255, 0.2);
 $s-shadow-panel: 0 0 0 1px $c-border, 0 10px 30px rgba(0,0,0,0.9);
 $s-scanline: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0) 50%, rgba(0,0,0,0.2) 50%, rgba(0,0,0,0.2));
@@ -2275,6 +3475,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   background: $c-bg-app;
   color: $c-text-main;
   font-family: $f-sans;
+  font-size: 14px;
   -webkit-font-smoothing: antialiased;
   
   // 1. 网格背景
@@ -2322,7 +3523,96 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
     inset: 0;
     pointer-events: none;
     z-index: 5;
+
+    .hydro-status {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: rgba(5, 8, 10, 0.72);
+      border: 1px solid rgba(0, 240, 255, 0.18);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+      color: $c-text-main;
+      backdrop-filter: blur($s-blur);
+      user-select: none;
+      font-size: 12px;
+      line-height: 1;
+
+      &__label {
+        color: rgba(224, 247, 250, 0.75);
+        letter-spacing: 0.06em;
+      }
+
+      &__value {
+        font-variant-numeric: tabular-nums;
+      }
+
+      &[data-state='error'] {
+        border-color: rgba(255, 0, 60, 0.35);
+      }
+
+      &[data-state='ok'] {
+        border-color: rgba(0, 255, 157, 0.25);
+      }
+    }
   }
+}
+
+.map-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 72px;
+  pointer-events: none;
+
+  &__card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: rgba(5, 5, 5, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    backdrop-filter: blur(6px);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+    color: rgba(255, 255, 255, 0.92);
+  }
+
+  &__spinner {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, 0.22);
+    border-top-color: rgba(255, 255, 255, 0.92);
+    animation: mapLoadingSpin 0.9s linear infinite;
+  }
+
+  &__text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  &__title {
+    font-size: 13px;
+    font-weight: 650;
+    letter-spacing: 0.2px;
+  }
+
+  &__desc {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.68);
+  }
+}
+
+@keyframes mapLoadingSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .export-north-arrow {
@@ -2334,24 +3624,21 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   color: rgba(255, 255, 255, 0.92);
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
   transform-origin: 50% 50%;
 
   &__n {
-    font-size: 14px;
-    line-height: 14px;
+    font-size: 13px;
+    line-height: 13px;
     font-weight: 700;
-    margin-bottom: 6px;
+    margin-bottom: 4px;
   }
 
-  &__arrow {
-    width: 0;
-    height: 0;
-    border-left: 10px solid transparent;
-    border-right: 10px solid transparent;
-    border-bottom: 18px solid rgba(255, 255, 255, 0.92);
+  &__icon {
+    width: 28px;
+    height: 36px;
     filter: drop-shadow(0 2px 4px rgba(0,0,0,0.7));
   }
 }
@@ -2362,9 +3649,8 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   left: 50%;
   transform: translateX(-50%);
   padding: 8px 10px;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.15);
   border: 1px solid rgba(255, 255, 255, 0.25);
-  backdrop-filter: blur(2px);
   color: rgba(255,255,255,0.95);
   font-family: $f-mono;
 
@@ -2376,20 +3662,31 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   }
 
   &__bar {
-    display: flex;
-    height: 10px;
-    border: 1px solid rgba(255, 255, 255, 0.7);
+    position: relative;
+    height: 0;
+    border-top: 2px solid rgba(255, 255, 255, 0.92);
+    margin: 0 auto;
   }
 
-  .bar-seg {
-    height: 100%;
+  .sb-tick {
+    position: absolute;
+    bottom: 0;
+    width: 1px;
+    height: 7px;
+    background: rgba(255, 255, 255, 0.92);
 
-    &--left {
-      background: rgba(255, 255, 255, 0.9);
+    &--start {
+      left: 0;
     }
 
-    &--right {
-      background: rgba(0, 0, 0, 0.9);
+    &--mid {
+      left: 50%;
+      transform: translateX(-50%);
+    }
+
+    &--end {
+      left: 100%;
+      transform: translateX(-100%);
     }
   }
 
@@ -2510,6 +3807,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   z-index: 40;
   display: flex;
   flex-direction: column;
+  color: rgba(255, 255, 255, 0.92);
   
   background: $c-bg-panel;
   backdrop-filter: blur($s-blur);
@@ -2545,6 +3843,37 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
     }
   }
 
+  .mode-tabs {
+    display: flex;
+    background: rgba(0,0,0,0.3);
+    border-bottom: 1px solid $c-border;
+    
+    .mode-tab {
+      flex: 1;
+      padding: 10px 0;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: rgba(255, 255, 255, 0.86);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s;
+      font-family: $f-mono;
+      
+      &:hover {
+        color: rgba(255, 255, 255, 0.95);
+        background: rgba(255,255,255,0.02);
+      }
+      
+      &.active {
+        color: $c-primary;
+        border-bottom-color: $c-primary;
+        background: rgba(0, 240, 255, 0.05);
+      }
+    }
+  }
+
   .panel-body {
     flex: 1;
     overflow-y: auto;
@@ -2561,11 +3890,39 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
     background: #000;
     
     .copyright {
-      font-size: 9px;
-      color: $c-text-dim;
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.78);
       font-family: $f-mono;
       letter-spacing: 1px;
     }
+  }
+
+  .helper-text,
+  .meta-info .meta-value,
+  .history-list .empty-hint,
+  .history-item__top .timestamp,
+  .history-item__top .mode-hint,
+  .history-item__bottom {
+    color: rgba(255, 255, 255, 0.88);
+    opacity: 1;
+  }
+
+  .history-item__formula {
+    color: rgba(255, 255, 255, 0.95);
+    opacity: 1;
+  }
+
+  .stats-matrix .matrix-label {
+    color: rgba(255, 255, 255, 0.86);
+  }
+
+  .code-editor {
+    color: rgba(255, 255, 255, 0.92);
+  }
+
+  .code-editor::placeholder {
+    color: rgba(255, 255, 255, 0.55);
+    opacity: 1;
   }
 }
 
@@ -2613,13 +3970,13 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 8px 12px;
+    padding: 10px 12px;
     background: rgba(0,0,0,0.3);
     border-bottom: 1px solid $c-border;
   }
 
   &__title {
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 700;
     text-transform: uppercase;
     display: flex;
@@ -2674,10 +4031,10 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
    Inputs, Buttons & Controls
    ------------------------------------------------------------------ */
 .ui-btn {
-  height: 28px;
+  height: 32px;
   padding: 0 16px;
   border-radius: 0; 
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 1px;
@@ -2721,9 +4078,9 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   }
 
   &--xs {
-    height: 22px;
+    height: 26px;
     padding: 0 8px;
-    font-size: 10px;
+    font-size: 11px;
   }
   
   &--full {
@@ -2747,7 +4104,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   background: none;
   border: none;
   color: $c-primary;
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
   padding: 2px 6px;
   font-weight: 600;
@@ -2815,7 +4172,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   padding: 8px;
   padding-left: 28px; // Make space for fake line numbers
   font-family: $f-mono;
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.5;
   resize: vertical;
 
@@ -2840,7 +4197,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
 }
 
 .helper-text {
-  font-size: 10px;
+  font-size: 12px;
   color: $c-text-dim;
   padding: 6px 12px;
   background: rgba(255,255,255,0.02);
@@ -3115,7 +4472,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
     }
     
     .matrix-label {
-      font-size: 10px;
+      font-size: 12px;
       color: $c-text-muted;
       text-transform: uppercase;
       letter-spacing: 1px;
@@ -3123,7 +4480,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
     }
     
     .matrix-value {
-      font-size: 16px;
+      font-size: 18px;
       font-weight: 500;
       color: $c-text-main;
       font-family: $f-mono;
@@ -3137,7 +4494,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   background: rgba(0,0,0,0.2);
   
   &__header {
-    font-size: 10px;
+    font-size: 12px;
     font-weight: 700;
     color: $c-accent;
     margin-bottom: 8px;
@@ -3164,7 +4521,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   .log-item {
     display: flex;
     gap: 8px;
-    font-size: 10px;
+    font-size: 11px;
     padding: 4px 6px;
     border-bottom: 1px solid rgba(239, 68, 68, 0.1);
     font-family: $f-mono;
@@ -3182,7 +4539,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   border-left: 2px solid $c-accent;
   background: linear-gradient(90deg, rgba(255, 0, 60, 0.1) 0%, transparent 100%);
   color: #ff8fa3;
-  font-size: 11px;
+  font-size: 12px;
   font-family: $f-mono;
 }
 
@@ -3198,13 +4555,13 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
     text-align: center;
     padding: 20px;
     color: $c-text-dim;
-    font-size: 11px;
+    font-size: 12px;
     font-family: $f-mono;
     border: 1px dashed rgba(255,255,255,0.1);
   }
   
   .history-item {
-    padding: 10px;
+    padding: 12px;
     border-radius: 0;
     background: rgba(0,0,0,0.3);
     margin-bottom: 6px;
@@ -3229,8 +4586,8 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
       margin-bottom: 4px;
       
       .mode-tag {
-        font-size: 9px;
-        padding: 1px 4px;
+        font-size: 10px;
+        padding: 2px 6px;
         border: 1px solid currentColor;
         font-weight: 700;
         text-transform: uppercase;
@@ -3240,11 +4597,20 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
         &--blue { color: #60a5fa; border-color: rgba(59, 130, 246, 0.3); background: rgba(59, 130, 246, 0.05); }
       }
       
-      .timestamp { font-size: 9px; color: $c-text-dim; font-family: $f-mono; }
+      .mode-hint {
+        font-size: 10px;
+        color: $c-text-dim;
+        font-family: $f-mono;
+        margin-left: 8px;
+        margin-right: auto;
+        opacity: 0.8;
+      }
+
+      .timestamp { font-size: 10px; color: $c-text-dim; font-family: $f-mono; }
     }
     
     &__formula {
-      font-size: 10px;
+      font-size: 12px;
       font-family: $f-mono;
       color: $c-text-main;
       white-space: nowrap;
@@ -3255,7 +4621,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
     }
     
     &__bottom {
-      font-size: 9px;
+      font-size: 10px;
       color: $c-text-dim;
       text-align: right;
       margin-top: 4px;
@@ -3298,7 +4664,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
     cursor: pointer;
     
     .panel-title { 
-        font-size: 11px; 
+        font-size: 12px; 
         font-weight: 700; 
         text-transform: uppercase; 
         color: $c-primary;
@@ -3457,62 +4823,284 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   top: 20px;
   left: 20px;
   z-index: 100;
-  background: white;
-  padding: 12px 16px;
-  border: 1px solid #ccc;
+  // background: white;
+  padding: 10px 12px;
+  // border: 1px solid #ccc;
   color: #000;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+  // box-shadow: 0 4px 12px rgba(0,0,0,0.1);
   font-family: "Times New Roman", serif;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  min-width: 180px;
+  align-items: flex-start;
+  min-width: 160px;
   
   .legend-title {
-    font-size: 16px;
+    font-size: 14px;
     font-weight: bold;
-    margin-bottom: 10px;
-    text-align: center;
+    margin-bottom: 8px;
+    text-align: left;
   }
-  
-  .vertical-legend {
+
+  .legend-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .legend-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, 0.5);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6) inset;
+  }
+
+  .legend-text {
+    font-size: 12px;
+    font-family: Arial, sans-serif;
+    color: rgba(0, 0, 0, 0.9);
+    white-space: nowrap;
+  }
+}
+
+.export-axis-frame {
+  position: absolute;
+  z-index: 90;
+  pointer-events: none;
+
+  .export-north-print {
+    position: absolute;
+    top: calc(var(--pad-top) + 10px);
+    right: calc(var(--pad-right) + 10px);
+    width: 40px;
+    height: 48px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    
-    .legend-val {
-      font-size: 12px;
-      font-weight: bold;
+    justify-content: center;
+    color: rgba(0, 0, 0, 0.95);
+
+    &__n {
+      font-size: 14px;
+      line-height: 14px;
+      font-weight: 700;
+      margin-bottom: 4px;
       font-family: Arial, sans-serif;
     }
-    
-    .legend-bar {
-      border: 1px solid #000;
-      width: 24px;
+
+    &__icon {
+      width: 28px;
+      height: 36px;
+      transform-origin: 50% 50%;
+    }
+  }
+
+  .export-scale-bar-print {
+    position: absolute;
+    left: 50%;
+    bottom: calc(var(--pad-bottom) + 18px);
+    transform: translateX(-50%);
+    color: rgba(0, 0, 0, 0.95);
+    font-family: Arial, sans-serif;
+    text-align: center;
+
+    &__ticks {
       display: flex;
-      flex-direction: column;
-      
-      .legend-block {
-        width: 100%;
-        height: 24px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        position: relative;
-        
-        .block-label {
-          position: absolute;
-          left: 100%;
-          margin-left: 6px;
-          font-size: 10px;
-          font-weight: bold;
-          font-family: Arial, sans-serif;
-          color: #333;
-          white-space: nowrap;
-        }
+      justify-content: space-between;
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+
+    &__bar {
+      position: relative;
+      height: 0;
+      border-top: 2px solid rgba(0, 0, 0, 0.95);
+      margin: 0 auto;
+    }
+
+    .sb-tick {
+      position: absolute;
+      bottom: 0;
+      width: 1px;
+      height: 10px;
+      background: rgba(0, 0, 0, 0.95);
+
+      &--start {
+        left: 0;
+      }
+
+      &--mid {
+        left: 50%;
+        transform: translateX(-50%);
+      }
+
+      &--end {
+        left: 100%;
+        transform: translateX(-100%);
       }
     }
+
+    .tick-label {
+      display: inline-block;
+      min-width: 40px;
+      text-align: center;
+    }
+  }
+
+  &__pad {
+    position: absolute;
+    background: #fff;
+  }
+
+  &__pad--left {
+    top: 0;
+    left: 0;
+    width: var(--pad-left);
+    height: 100%;
+  }
+
+  &__pad--right {
+    top: 0;
+    right: 0;
+    width: var(--pad-right);
+    height: 100%;
+  }
+
+  &__pad--top {
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: var(--pad-top);
+  }
+
+  &__pad--bottom {
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    height: var(--pad-bottom);
+  }
+
+  &__axis {
+    position: absolute;
+    background: rgba(0, 0, 0, 0.9);
+  }
+
+  &__axis--y {
+    left: var(--pad-left);
+    top: var(--pad-top);
+    width: 1px;
+    height: calc(100% - var(--pad-top) - var(--pad-bottom));
+  }
+
+  &__axis--y-right {
+    right: var(--pad-right);
+    top: var(--pad-top);
+    width: 1px;
+    height: calc(100% - var(--pad-top) - var(--pad-bottom));
+  }
+
+  &__axis--x {
+    left: var(--pad-left);
+    bottom: var(--pad-bottom);
+    height: 1px;
+    width: calc(100% - var(--pad-left) - var(--pad-right));
+  }
+
+  &__axis--x-top {
+    left: var(--pad-left);
+    top: var(--pad-top);
+    height: 1px;
+    width: calc(100% - var(--pad-left) - var(--pad-right));
+  }
+
+  &__tick {
+    position: absolute;
+    color: rgba(0, 0, 0, 0.95);
+    font-family: Arial, sans-serif;
+    font-size: 11px;
+  }
+
+  &__tick--x {
+    bottom: calc(var(--pad-bottom) - 1px);
+    transform: translateX(-50%);
+    text-align: center;
+  }
+
+  &__tick--x-top {
+    top: calc(var(--pad-top) - 1px);
+    transform: translateX(-50%);
+    text-align: center;
+  }
+
+  &__tick--y {
+    left: calc(var(--pad-left) - 1px);
+    transform: translateY(-50%);
+    text-align: right;
+  }
+
+  &__tick--y-right {
+    right: calc(var(--pad-right) - 1px);
+    transform: translateY(-50%);
+    text-align: left;
+  }
+
+  &__tick-mark {
+    position: absolute;
+    background: rgba(0, 0, 0, 0.9);
+  }
+
+  &__tick--x &__tick-mark {
+    left: 50%;
+    bottom: 0;
+    width: 1px;
+    height: 6px;
+    transform: translateX(-50%);
+  }
+
+  &__tick--x-top &__tick-mark {
+    left: 50%;
+    top: 0;
+    width: 1px;
+    height: 6px;
+    transform: translateX(-50%);
+  }
+
+  &__tick--y &__tick-mark {
+    left: 0;
+    top: 50%;
+    width: 6px;
+    height: 1px;
+    transform: translateY(-50%);
+  }
+
+  &__tick--y-right &__tick-mark {
+    right: 0;
+    top: 50%;
+    width: 6px;
+    height: 1px;
+    transform: translateY(-50%);
+  }
+
+  &__tick--x &__tick-label {
+    position: absolute;
+    left: 50%;
+    bottom: -20px;
+    transform: translateX(-65%);
+    white-space: nowrap;
+  }
+
+  &__tick--y &__tick-label {
+    position: absolute;
+    right: 3px;
+    top: 50%;
+    transform: translateY(-50%);
+    white-space: nowrap;
   }
 }
 
@@ -3551,12 +5139,39 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   pointer-events: auto;
 }
 
+.crop-mask {
+  position: absolute;
+  background: rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+
+  &--top {
+    left: 0;
+    top: 0;
+    width: 100%;
+  }
+
+  &--bottom {
+    left: 0;
+    width: 100%;
+    bottom: 0;
+  }
+
+  &--left {
+    left: 0;
+  }
+
+  &--right {
+    right: 0;
+  }
+}
+
 .crop-box {
   position: absolute;
   border: 2px solid $c-primary;
-  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.7);
+  background: transparent;
   cursor: move;
   pointer-events: auto;
+  will-change: left, top, width, height;
   
   .handle {
     position: absolute;
@@ -3601,7 +5216,7 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
 
 .export-controls {
   position: absolute;
-  bottom: 40px;
+  bottom: 10px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
