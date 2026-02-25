@@ -272,8 +272,11 @@ function fitVariogram(pointsXY, values, model) {
   let bestRange = Math.max(1, maxH * 0.6)
   let bestErr = Infinity
   const steps = 20
+  // Force a larger minimum range to avoid "bullseye" effect with random data
+  const minRange = Math.max(maxH * 0.2, 5000); 
+
   for (let s = 1; s <= steps; s++) {
-    const range = Math.max(1, (maxH * s) / steps)
+    const range = Math.max(minRange, (maxH * s) / steps)
     let err = 0
     for (const p of pairs) {
       const pred = variogramModel(model, p.h, range, sill, nugget)
@@ -367,6 +370,7 @@ export function generateHeatmapCanvas(grid, width, height, min, max, colorsOrCla
   const imgData = ctx.createImageData(width, height);
   
   let getColor;
+  let noDataRgb = [0, 0, 0];
 
   // Check if we have class-based configuration (array of objects with 'max' property)
   if (colorsOrClasses.length > 0 && typeof colorsOrClasses[0] === 'object' && 'max' in colorsOrClasses[0]) {
@@ -386,39 +390,19 @@ export function generateHeatmapCanvas(grid, width, height, min, max, colorsOrCla
 
     // Also prepare rgbColors for the gradient logic fallback
     const rgbColors = parsedClasses.map(c => c.rgb);
+    noDataRgb = rgbColors[0] || noDataRgb;
 
     getColor = (val) => {
-      // Linear interpolation based on value relative to classes ranges
-      // We want to map val to color stops defined by classes.
-      // Assuming classes are sorted by value (min to max).
-      // We can map each class's center/min/max to a color stop.
-      
-      // Better approach for gradient from classes:
-      // Map minVal -> color[0]
-      // Map maxVal -> color[last]
-      // And distribute other colors evenly or based on class thresholds?
-      // Since 'min' and 'max' passed to function are the global data min/max.
-      // And 'colors' passed here is just an array of hex strings extracted from classes.
-      
-      const range = max - min || 1;
-      let t = (val - min) / range;
-      
-      // Clamp t
-      if (t < 0) t = 0;
-      if (t > 1) t = 1;
-      
-      const scaled = t * (rgbColors.length - 1);
-      const idx = Math.floor(scaled);
-      const rem = scaled - idx;
-      
-      const c1 = rgbColors[idx];
-      const c2 = rgbColors[idx + 1] || c1;
-      
-      return [
-        Math.round(c1[0] + (c2[0] - c1[0]) * rem),
-        Math.round(c1[1] + (c2[1] - c1[1]) * rem),
-        Math.round(c1[2] + (c2[2] - c1[2]) * rem)
-      ];
+      // Discrete Classification Logic:
+      // Find the first class where val <= max.
+      // Assuming parsedClasses is sorted by min/max.
+      for (const c of parsedClasses) {
+        if (val <= c.max) {
+          return c.rgb;
+        }
+      }
+      // If exceeds all classes (e.g. slight floating point error), return last color
+      return parsedClasses[parsedClasses.length - 1].rgb;
     };
 
   } else {
@@ -430,6 +414,7 @@ export function generateHeatmapCanvas(grid, width, height, min, max, colorsOrCla
       const bigint = parseInt(hex.slice(1), 16);
       return [(bigint >> 16) & 255, (bigint >> 8) & 255, bigint & 255];
     });
+    noDataRgb = rgbColors[0] || noDataRgb;
 
     getColor = (val) => {
       const range = max - min || 1;
@@ -460,8 +445,7 @@ export function generateHeatmapCanvas(grid, width, height, min, max, colorsOrCla
     // Actually my gradient logic above used norm inside. Let's unify.
     // The gradient logic above takes 'val' but expects 'min/max' to be available in scope.
     // The discrete logic takes 'val' and uses classes.
-    
-    const [r, g, b] = getColor(val);
+    const [r, g, b] = Number.isFinite(val) ? getColor(val) : noDataRgb;
     
     // Pixel index in ImageData (RGBA)
     const px = i * 4;

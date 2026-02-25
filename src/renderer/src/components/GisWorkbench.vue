@@ -58,11 +58,11 @@
         </div>
       </div>
       <div class="action-group">
-        <button class="ui-btn ui-btn--primary" :disabled="workbenchMode === 'result' && !resultPoints.length" @click="recalculateAndRender">
+        <!-- <button class="ui-btn ui-btn--primary" :disabled="workbenchMode === 'result' && !resultPoints.length" @click="recalculateAndRender">
           <span class="icon">▶</span>
           <span>计算并更新</span>
-        </button>
-        <button class="ui-btn ui-btn--glass" :disabled="exporting" @click="exportAtlasMap">
+        </button> -->
+        <button class="ui-btn ui-btn--prominent" :disabled="exporting" @click="exportAtlasMap">
           <span class="icon">🌏</span>
           <span>专业出图</span>
         </button>
@@ -200,11 +200,10 @@
               </div>
             </div>
             <div class="ui-card__content">
-              <label class="ui-checkbox">
-                <input type="checkbox" v-model="showInterpolation" :disabled="workbenchMode === 'result' && !resultPoints.length">
-                <span class="checkmark"></span>
-                <span class="label-text">启用克里金插值 (热力图)</span>
-              </label>
+              <div class="mode-switch">
+                <button class="switch-item" :class="{active: visualMode==='interpolation'}" @click="visualMode='interpolation'" :disabled="workbenchMode === 'result' && !resultPoints.length">插值可视化</button>
+                <button class="switch-item" :class="{active: visualMode==='level'}" @click="visualMode='level'" :disabled="workbenchMode === 'result' && !resultPoints.length">等级可视化</button>
+              </div>
             </div>
           </section>
 
@@ -599,7 +598,11 @@ import { computeConvexHull, computeIDW, computeKriging, generateHeatmapCanvas, s
 const isSidebarOpen = ref(true)
 const isLegendOpen = ref(true)
 const isTableOpen = ref(true)
-const showInterpolation = ref(false)
+const visualMode = ref('level')
+const showInterpolation = computed({
+  get: () => visualMode.value === 'interpolation',
+  set: (val) => { visualMode.value = val ? 'interpolation' : 'level' }
+})
 
 const DEFAULT_JSON = JSON.stringify(
   {
@@ -2531,6 +2534,9 @@ function renderInterpolationLayer(points, valueClasses) {
   const validPoints = points.filter(p => Number.isFinite(p.value))
   if (validPoints.length < 3) return
 
+  const coverageHull = smoothPolygon(computeConvexHull(validPoints.map(p => ({ lng: p.lng, lat: p.lat }))))
+  const coverageRing = coverageHull.map(p => [p.lng, p.lat])
+
   // 2. Boundary mask & heatmap coverage polygon
   // 规则：
   // - 有行政区边界：热力图按「行政区 bbox」铺满，再由 mask 裁切到边界内
@@ -2562,12 +2568,9 @@ function renderInterpolationLayer(points, valueClasses) {
 
   if (!bounds || !hierarchy) {
     // Compute Convex Hull (Boundary)
-    const hull = computeConvexHull(validPoints.map(p => ({ lng: p.lng, lat: p.lat })))
-    // Use Catmull-Rom smoothing which passes through all control points (no shrinking)
-    const smoothedHull = smoothPolygon(hull)
-    setBoundaryMask(smoothedHull)
+    setBoundaryMask(coverageHull)
 
-    hierarchy = new PolygonHierarchy(smoothedHull.map(p => Cartesian3.fromDegrees(p.lng, p.lat)))
+    hierarchy = new PolygonHierarchy(coverageHull.map(p => Cartesian3.fromDegrees(p.lng, p.lat)))
 
     // Grid bounds from sample points
     let minLng = validPoints[0].lng, maxLng = validPoints[0].lng
@@ -2603,39 +2606,90 @@ function renderInterpolationLayer(points, valueClasses) {
   // If so, pass the classes directly to generateHeatmapCanvas for discrete rendering
   // Otherwise, pass colors for gradient rendering
   
-  let canvas
-  
-  // 决定渲染模式：
-  // 1. 如果没有开启，且是离散数据 (classes[0].label 存在)，使用 Discrete Mode
-  // 2. 否则使用 Gradient Mode
-  
-  if (valueClasses[0] && valueClasses[0].label) {
-     // Gradient Mode (Force smooth)
-     // 对于离散分级数据，我们也提取颜色进行线性插值渲染
-     let minVal, maxVal, colors
-     
-     // EF/RI 模式：使用数据的统计极值作为渐变范围，以保证颜色铺满
-     // 不依赖全局 stats，直接从当前有效点计算，避免时序问题
-     const validValues = validPoints.map(p => p.value)
-     if (validValues.length > 0) {
-        minVal = Math.min(...validValues)
-        maxVal = Math.max(...validValues)
-     } else {
-        minVal = 0
-        maxVal = 1
-     }
-
-     // 提取颜色 (注意顺序)
-     colors = valueClasses.map(c => c.color)
-     
-     canvas = generateHeatmapCanvas(grid, width, height, minVal, maxVal, colors)
+  const validValues = validPoints.map(p => p.value)
+  // 背景值/无数据区域的填充逻辑：
+  // 如果有离散分级（valueClasses），使用第一档的最小值作为背景值，确保背景是最低等级的颜色
+  // 否则（如IDW自动分级）使用数据最小值
+  let minVal = 0
+  if (valueClasses && valueClasses.length > 0) {
+    minVal = valueClasses[0].min
   } else {
-     // Gradient mode (Default for auto-classes)
-     const minVal = valueClasses[0].min
-     const maxVal = valueClasses[valueClasses.length - 1].max
-     const colors = valueClasses.map(c => c.color)
-     canvas = generateHeatmapCanvas(grid, width, height, minVal, maxVal, colors)
+    minVal = validValues.length ? Math.min(...validValues) : 0
   }
+  
+  // 插值截断的最大值逻辑：
+  // 仍然使用数据最大值，防止过高值导致颜色映射溢出（虽然 discrete mode 会 handle 溢出）
+  const maxVal = validValues.length ? Math.max(...validValues) : 1
+  const colors = valueClasses.map(c => c.color)
+
+  const { west, south, east, north } = bounds
+  const stepX = (east - west) / width
+  const stepY = (north - south) / height
+
+  const lat0 = validPoints.reduce((s, p) => s + p.lat, 0) / validPoints.length
+  const cos0 = Math.cos((lat0 * Math.PI) / 180)
+  const R = 6371000
+  const toMeters = (lng, lat) => ({
+    x: (lng * Math.PI / 180) * R * cos0,
+    y: (lat * Math.PI / 180) * R
+  })
+
+  const ptsM = validPoints.map(p => toMeters(p.lng, p.lat))
+  const nn = []
+  for (let i = 0; i < ptsM.length; i++) {
+    let best = Infinity
+    for (let j = 0; j < ptsM.length; j++) {
+      if (i === j) continue
+      const dx = ptsM[i].x - ptsM[j].x
+      const dy = ptsM[i].y - ptsM[j].y
+      const d = Math.sqrt(dx * dx + dy * dy)
+      if (d < best) best = d
+    }
+    if (Number.isFinite(best) && best > 0) nn.push(best)
+  }
+  const nnAvg = nn.length ? (nn.reduce((s, v) => s + v, 0) / nn.length) : 0
+  const nnSorted = nn.slice().sort((a, b) => a - b)
+  const nnMed = nnSorted.length ? nnSorted[Math.floor(nnSorted.length * 0.5)] : 0
+  const base = nnMed || nnAvg || 1
+  // 当点位密集时，base 会变小，需要给 fadeStart 一个较大的下限，避免出现"斑点"
+  // 同时增大 fadeStart 相对于 base 的系数，确保连通性
+  const fadeStart = Math.max(300, base * 1.5) 
+  const fadeEnd = Math.max(fadeStart + 400, base * 3.0)
+  const smoothstep = (t) => t * t * (3 - 2 * t)
+
+  for (let y = 0; y < height; y++) {
+    const lat = north - (y + 0.5) * stepY
+    for (let x = 0; x < width; x++) {
+      const lng = west + (x + 0.5) * stepX
+      const idx = y * width + x
+      let v = grid[idx]
+      if (!Number.isFinite(v)) v = minVal
+      if (v < minVal) v = minVal
+      else if (v > maxVal) v = maxVal
+
+      // 仅对凸包外部进行距离衰减，凸包内部保持插值结果（除非本身插值就断开了）
+      if (!pointInRing(lng, lat, coverageRing)) {
+        const m = toMeters(lng, lat)
+        let dMin = Infinity
+        for (const p of ptsM) {
+          const dx = m.x - p.x
+          const dy = m.y - p.y
+          const d = Math.sqrt(dx * dx + dy * dy)
+          if (d < dMin) dMin = d
+        }
+        if (dMin >= fadeEnd) {
+          v = minVal
+        } else if (dMin > fadeStart) {
+          const t = smoothstep((dMin - fadeStart) / (fadeEnd - fadeStart))
+          v = v * (1 - t) + minVal * t
+        }
+      }
+
+      grid[idx] = v
+    }
+  }
+
+  const canvas = generateHeatmapCanvas(grid, width, height, minVal, maxVal, valueClasses)
 
   // 5. Add to Cesium
   viewer.entities.add({
@@ -4074,6 +4128,24 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
       background: rgba(255, 255, 255, 0.05);
       color: $c-text-main;
       border-color: rgba(255, 255, 255, 0.3);
+    }
+  }
+
+  // 醒目按钮样式 - 用于重要操作 (如导出)
+  &--prominent {
+    background: $c-success;
+    color: #000;
+    border: 1px solid $c-success;
+    box-shadow: 0 0 10px rgba(0, 255, 157, 0.4);
+    font-weight: 800;
+
+    &:hover {
+      background: rgba(0, 255, 157, 0.6);
+      box-shadow: 0 0 20px rgba(0, 255, 157, 0.6);
+    }
+    
+    &:active {
+      transform: translateY(1px);
     }
   }
 
