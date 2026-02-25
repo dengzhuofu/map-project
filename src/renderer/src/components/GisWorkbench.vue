@@ -16,10 +16,10 @@
           </div>
         </div>
 
-        <div v-if="tdtHydroStatus.visible" class="hydro-status" :data-state="tdtHydroStatus.state">
+        <!-- <div v-if="tdtHydroStatus.visible" class="hydro-status" :data-state="tdtHydroStatus.state">
           <span class="hydro-status__label">水系</span>
           <span class="hydro-status__value">{{ tdtHydroStatus.text }}</span>
-        </div>
+        </div> -->
 
         <div v-if="!exporting" class="export-north-arrow" :style="{ transform: `rotate(${northArrowDeg}deg)` }">
           <div class="export-north-arrow__n">N</div>
@@ -101,13 +101,13 @@
         
         <!-- 模式切换 Tabs -->
         <div class="mode-tabs">
-          <button 
+          <!-- <button 
             class="mode-tab" 
             :class="{ active: workbenchMode === 'analysis' }"
             @click="switchWorkbenchMode('analysis')"
           >
             分析模式
-          </button>
+          </button> -->
           <button 
             class="mode-tab" 
             :class="{ active: workbenchMode === 'result' }"
@@ -165,7 +165,7 @@
                  <div class="helper-text" v-if="!resultPoints.length">
                    请导入包含经纬度、EF、RI 结果的 Excel 文件
                  </div>
-                 <div class="stats-matrix" v-else>
+                 <div class="stats-matrix-top" v-else>
                     <div class="matrix-item" style="width: 100%">
                       <div class="matrix-label">已加载点位</div>
                       <div class="matrix-value">{{ resultPoints.length }}</div>
@@ -209,7 +209,7 @@
           </section>
 
           <!-- 全局常量 -->
-          <section class="ui-card">
+          <!-- <section class="ui-card">
             <div class="ui-card__header">
               <div class="ui-card__title">
                 <span class="status-dot status-dot--purple"></span>
@@ -232,7 +232,7 @@
                  <button class="link-btn link-btn--xs" @click="clearAdminBoundary">清除</button>
               </div>
             </div>
-          </section>
+          </section> -->
 
           <!-- 全局常量 (仅分析模式) -->
           <section class="ui-card" v-if="workbenchMode === 'analysis'">
@@ -3362,8 +3362,8 @@ function stopInteraction() {
 
 function getExportTitle() {
   if (workbenchMode.value === 'result') {
-    if (resultMode.value === 'EF') return '结果展示: 富集因子 (EF)'
-    if (resultMode.value === 'RI') return '结果展示: 生态风险 (RI)'
+    if (resultMode.value === 'EF') return '富集因子 (EF)'
+    if (resultMode.value === 'RI') return '生态风险 (RI)'
   }
   if (formulaMode.value === 'EF') {
     return fbTarget.value ? `${fbTarget.value} (EF)` : '富集因子 (EF)'
@@ -4489,6 +4489,46 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   }
 }
 
+.stats-matrix-top {
+  display: grid;
+  grid-template-columns: repeat(1, 1fr);
+  gap: 1px;
+  background: rgba(255,255,255,0.1); // Grid lines color
+  border-bottom: 1px solid $c-border;
+  
+  .matrix-item {
+    background: rgba(10, 10, 15, 0.6);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    position: relative;
+    overflow: hidden;
+    
+    // Hover effect
+    &:hover {
+        background: rgba(20, 20, 30, 0.8);
+        .matrix-value { color: $c-primary; text-shadow: 0 0 8px $c-primary-dim; }
+    }
+    
+    .matrix-label {
+      font-size: 12px;
+      color: $c-text-muted;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 4px;
+    }
+    
+    .matrix-value {
+      font-size: 18px;
+      font-weight: 500;
+      color: $c-text-main;
+      font-family: $f-mono;
+      transition: color 0.2s;
+    }
+  }
+}
+
 .log-panel {
   padding: 12px;
   background: rgba(0,0,0,0.2);
@@ -4599,14 +4639,14 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
       
       .mode-hint {
         font-size: 10px;
-        color: $c-text-dim;
+        color: #ffffff;
         font-family: $f-mono;
         margin-left: 8px;
         margin-right: auto;
         opacity: 0.8;
       }
 
-      .timestamp { font-size: 10px; color: $c-text-dim; font-family: $f-mono; }
+      .timestamp { font-size: 10px; color: #ffffff; font-family: $f-mono; }
     }
     
     &__formula {
