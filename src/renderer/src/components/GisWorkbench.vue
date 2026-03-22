@@ -207,6 +207,42 @@
             </div>
           </section>
 
+          <section class="ui-card ui-card--resource">
+            <div class="ui-card__header">
+              <div class="ui-card__title">
+                <span class="status-dot status-dot--orange"></span>
+                大亚湾参考地图
+              </div>
+              <div class="ui-card__actions">
+                <button class="link-btn" @click="flyToDayaBay">定位大亚湾</button>
+              </div>
+            </div>
+            <div class="ui-card__content resource-panel">
+              <div class="resource-panel__summary">
+                通过外部专题地图快速查看大亚湾附近土壤、有机碳、pH、土地利用、土壤侵蚀和地貌等指标。
+              </div>
+              <div class="resource-panel__meta">
+                <span class="resource-chip">中心坐标 114.55°E, 22.73°N</span>
+                <span class="resource-chip">建议搜索: 大亚湾 / Daya Bay</span>
+              </div>
+              <div class="resource-list">
+                <button
+                  v-for="resource in externalMapResources"
+                  :key="resource.title"
+                  class="resource-item"
+                  type="button"
+                  @click="openExternalMap(resource.url)"
+                >
+                  <div class="resource-item__body">
+                    <div class="resource-item__title">{{ resource.title }}</div>
+                    <div class="resource-item__desc">{{ resource.description }}</div>
+                  </div>
+                  <span class="resource-item__action">打开</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
           <!-- 全局常量 -->
           <!-- <section class="ui-card">
             <div class="ui-card__header">
@@ -622,6 +658,35 @@ const DEFAULT_GLOBALS = JSON.stringify({
   Zn_bg: 60,
   Cd_bg: 0.08
 }, null, 2)
+
+const DAYA_BAY_VIEW = Object.freeze({
+  lng: 114.55,
+  lat: 22.73,
+  height: 180000
+})
+
+const externalMapResources = Object.freeze([
+  {
+    title: 'SoilGrids 全球土壤属性地图',
+    description: '查看土壤有机碳、pH、黏粒、砂粒、氮含量和容重等多层土壤指标。',
+    url: 'https://soilgrids.org/'
+  },
+  {
+    title: '国家地球系统科学数据中心 土壤侵蚀地图',
+    description: '查看中国土壤侵蚀强度空间分布，可用于对比大亚湾周边生态敏感性。',
+    url: 'https://www.data.ac.cn/map/m01d5'
+  },
+  {
+    title: '国家地球系统科学数据中心 土地利用地图',
+    description: '查看大亚湾附近建设用地、林地、水域等土地利用类型分布。',
+    url: 'https://www.data.ac.cn/map/mv000'
+  },
+  {
+    title: '国家地球系统科学数据中心 地貌区划地图',
+    description: '查看区域地貌背景，辅助判断海湾、丘陵和平原环境差异。',
+    url: 'https://www.data.ac.cn/map/m0108'
+  }
+])
 
 const jsonText = ref('{\n  "points": []\n}\n')
 const bgGlobalsText = ref('{}')
@@ -1493,6 +1558,20 @@ function toDegreesArray(points) {
   const out = []
   for (const p of points) out.push(p.lng, p.lat)
   return out
+}
+
+function flyToDayaBay() {
+  ensureViewer()
+  if (!viewer) return
+  viewer.camera.flyTo({
+    destination: Cartesian3.fromDegrees(DAYA_BAY_VIEW.lng, DAYA_BAY_VIEW.lat, DAYA_BAY_VIEW.height),
+    duration: 1.2
+  })
+}
+
+function openExternalMap(url) {
+  if (!url) return
+  window.open(url, '_blank', 'noopener,noreferrer')
 }
 
 function setBoundaryMask(boundaryLngLat) {
@@ -4275,6 +4354,89 @@ $f-mono: 'JetBrains Mono', 'Consolas', monospace;
   background: rgba(255,255,255,0.02);
   border-top: 1px solid rgba(255,255,255,0.05);
   font-family: $f-mono;
+}
+
+.resource-panel {
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+
+  &__summary {
+    font-size: 12px;
+    color: $c-text-main;
+    line-height: 1.6;
+  }
+
+  &__meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
+
+.resource-chip {
+  padding: 4px 8px;
+  border: 1px solid rgba(0, 240, 255, 0.18);
+  background: rgba(0, 240, 255, 0.06);
+  color: $c-primary;
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  font-family: $f-mono;
+}
+
+.resource-list {
+  display: grid;
+  gap: 10px;
+}
+
+.resource-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.18s ease;
+
+  &:hover {
+    border-color: rgba(0, 240, 255, 0.32);
+    background: rgba(0, 240, 255, 0.06);
+    transform: translateX(2px);
+  }
+
+  &__body {
+    min-width: 0;
+  }
+
+  &__title {
+    color: $c-text-main;
+    font-size: 12px;
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+
+  &__desc {
+    color: $c-text-dim;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  &__action {
+    flex-shrink: 0;
+    color: $c-primary;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    font-family: $f-mono;
+  }
 }
 
 .ui-checkbox {
